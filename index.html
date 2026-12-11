@@ -1,0 +1,3234 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Laboratório Molecular Espacial • visionOS MR</title>
+
+  <!-- Import Map para Three.js r169 (versão exata sincronizada entre core e addons) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <!-- MediaPipe Hands via CDN estável -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous" defer></script>
+
+  <style>
+    :root {
+      --bg-obsidian: #0d0a08;
+      --glass-bg: rgba(24, 19, 16, 0.56);
+      --glass-bg-elevated: rgba(34, 26, 21, 0.72);
+      --glass-border: rgba(255, 215, 165, 0.22);
+      --glass-border-strong: rgba(255, 198, 125, 0.42);
+      --glass-highlight: rgba(255, 232, 200, 0.22);
+      --amber: #ff9d3b;
+      --amber-bright: #ffc46b;
+      --amber-glow: rgba(255, 157, 59, 0.35);
+      --text-primary: rgba(255, 249, 242, 0.96);
+      --text-secondary: rgba(242, 226, 208, 0.72);
+      --text-muted: rgba(225, 202, 178, 0.48);
+      --success: #5ce0a8;
+      --danger: #ff7369;
+      --radius-panel: 26px;
+      --radius-pill: 999px;
+      --radius-tile: 14px;
+      --font-spatial: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-obsidian);
+      color: var(--text-primary);
+      font-family: var(--font-spatial);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Camada 1: Fundo 3D Obsidiana / Grafite Quente */
+    #studio-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(255, 146, 52, 0.14) 0%, rgba(74, 42, 22, 0.12) 28%, rgba(16, 12, 10, 0.92) 68%, #070606 100%),
+        linear-gradient(160deg, #1b1410 0%, #0d0a09 55%, #070606 100%);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    body.ar-mode #studio-backdrop {
+      opacity: 0;
+    }
+
+    /* Camada 2: Feed de Câmera AR (espelhado) */
+    #ar-video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      z-index: 1;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      filter: contrast(1.03) saturate(1.06);
+    }
+
+    body.ar-mode #ar-video {
+      opacity: 1;
+    }
+
+    /* Camada 3: Canvas Three.js Transparente */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #canvas-container.dragging-atom {
+      cursor: grabbing;
+    }
+
+    #canvas-container.hovering-atom {
+      cursor: pointer;
+    }
+
+    /* Camada 4: Overlay de Esqueleto de Mão e Retículo Espacial */
+    #hand-overlay {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    #spatial-reticle {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 220, 175, 0.85);
+      background: radial-gradient(circle, rgba(255, 165, 68, 0.25) 0%, rgba(255, 165, 68, 0.04) 70%, transparent 100%);
+      box-shadow: 0 0 18px rgba(255, 157, 59, 0.42), inset 0 0 8px rgba(255, 232, 200, 0.28);
+      transform: translate(-50%, -50%) scale(1);
+      z-index: 25;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease, width 0.14s ease, height 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    #spatial-reticle::after {
+      content: "";
+      position: absolute;
+      inset: 50% auto auto 50%;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fff2df;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px rgba(255, 175, 80, 0.9);
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+
+    #spatial-reticle.active {
+      opacity: 1;
+    }
+
+    #spatial-reticle.pinching {
+      width: 22px;
+      height: 22px;
+      border-color: #ffd38c;
+      background: radial-gradient(circle, rgba(255, 176, 82, 0.62) 0%, rgba(255, 145, 40, 0.16) 80%);
+      box-shadow: 0 0 26px rgba(255, 168, 65, 0.88), inset 0 0 10px rgba(255, 245, 225, 0.6);
+    }
+
+    #spatial-reticle.pinching::after {
+      transform: translate(-50%, -50%) scale(1.3);
+      background: #ffffff;
+    }
+
+    /* Camada 5: HUD Espacial Flutuante (visionOS Glassmorphism) */
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      padding: 18px 20px;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      grid-template-rows: auto 1fr auto;
+      grid-template-areas:
+        "top top top"
+        "left spacer right"
+        "bottom bottom bottom";
+      gap: 14px;
+    }
+
+    .glass-panel {
+      pointer-events: auto;
+      background: var(--glass-bg);
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-panel);
+      box-shadow:
+        0 20px 50px rgba(0, 0, 0, 0.45),
+        0 4px 16px rgba(0, 0, 0, 0.25),
+        inset 0 1px 0 var(--glass-highlight);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .glass-panel:hover {
+      border-color: rgba(255, 215, 165, 0.32);
+    }
+
+    /* Barra Superior */
+    #top-bar {
+      grid-area: top;
+      justify-self: center;
+      width: min(1160px, 100%);
+      padding: 10px 14px 10px 18px;
+      border-radius: var(--radius-pill);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-orb {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 32% 30%, #ffe2b3 0%, #ff9d3b 48%, #8b3d0e 100%);
+      box-shadow: 0 0 18px rgba(255, 157, 59, 0.55), inset 0 1px 2px rgba(255, 255, 255, 0.65);
+      flex-shrink: 0;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .brand-subtitle {
+      font-size: 11px;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+    }
+
+    #status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 232, 200, 0.07);
+      border: 1px solid rgba(255, 215, 165, 0.16);
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      max-width: 320px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber);
+      flex-shrink: 0;
+    }
+
+    #status-pill.ok .status-dot {
+      background: var(--success);
+      box-shadow: 0 0 10px var(--success);
+    }
+
+    #status-pill.warn .status-dot {
+      background: var(--amber-bright);
+      box-shadow: 0 0 10px var(--amber-bright);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 215, 165, 0.18);
+      background: rgba(255, 235, 210, 0.07);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: inset 0 1px 0 rgba(255, 240, 220, 0.12);
+    }
+
+    .pill-btn:hover:not(:disabled) {
+      background: rgba(255, 180, 95, 0.18);
+      border-color: var(--glass-border-strong);
+      box-shadow: 0 0 18px rgba(255, 157, 59, 0.22), inset 0 1px 0 rgba(255, 240, 220, 0.28);
+      transform: translateY(-1px);
+    }
+
+    .pill-btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .pill-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .pill-btn.active {
+      background: linear-gradient(135deg, rgba(255, 157, 59, 0.36), rgba(255, 120, 36, 0.22));
+      border-color: rgba(255, 198, 125, 0.65);
+      color: #fff6eb;
+      box-shadow: 0 0 20px rgba(255, 157, 59, 0.34), inset 0 1px 0 rgba(255, 240, 220, 0.36);
+    }
+
+    .pill-btn.danger:hover:not(:disabled) {
+      background: rgba(255, 100, 90, 0.24);
+      border-color: rgba(255, 130, 120, 0.55);
+      box-shadow: 0 0 18px rgba(255, 100, 90, 0.25);
+    }
+
+    /* Painel Esquerdo: Tabela Periódica Espacial */
+    #periodic-panel {
+      grid-area: left;
+      align-self: center;
+      width: 318px;
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 175px);
+      overflow: hidden;
+    }
+
+    #periodic-panel.collapsed {
+      width: 224px;
+      padding-bottom: 12px;
+    }
+
+    #periodic-panel.collapsed .periodic-body {
+      display: none;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .panel-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .panel-kicker {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--amber-bright);
+      font-weight: 600;
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 215, 165, 0.2);
+      background: rgba(255, 235, 210, 0.08);
+      color: var(--text-primary);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      transition: all 0.2s ease;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 165, 70, 0.22);
+      border-color: var(--glass-border-strong);
+    }
+
+    .periodic-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    /* Grade periódica compacta: 6 colunas (Grupos 1, 14, 15, 16, 17, 18) × 3 períodos */
+    .periodic-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .element-tile {
+      position: relative;
+      border-radius: var(--radius-tile);
+      border: 1px solid rgba(255, 215, 165, 0.16);
+      background: rgba(255, 238, 218, 0.055);
+      padding: 6px 5px 7px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: space-between;
+      min-height: 60px;
+      cursor: pointer;
+      color: var(--text-primary);
+      font-family: inherit;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+      overflow: hidden;
+    }
+
+    .element-tile::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 50% 0%, rgba(255, 190, 110, 0.18), transparent 72%);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      pointer-events: none;
+    }
+
+    .element-tile:hover {
+      transform: translateY(-2px) scale(1.03);
+      background: rgba(255, 185, 105, 0.14);
+      border-color: rgba(255, 200, 130, 0.55);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35), 0 0 16px rgba(255, 157, 59, 0.25);
+    }
+
+    .element-tile:hover::before {
+      opacity: 1;
+    }
+
+    .element-tile:active {
+      transform: scale(0.95);
+    }
+
+    .element-tile.noble {
+      border-style: dashed;
+      border-color: rgba(165, 220, 255, 0.24);
+    }
+
+    .el-top {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 9.5px;
+      color: var(--text-secondary);
+    }
+
+    .el-valence {
+      font-size: 8.5px;
+      font-weight: 600;
+      padding: 1px 4px;
+      border-radius: 6px;
+      background: rgba(255, 157, 59, 0.18);
+      color: var(--amber-bright);
+    }
+
+    .element-tile.noble .el-valence {
+      background: rgba(154, 216, 255, 0.15);
+      color: #a8dcff;
+    }
+
+    .el-symbol {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.05;
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .el-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      box-shadow: 0 0 6px currentColor;
+      flex-shrink: 0;
+    }
+
+    .el-name {
+      font-size: 8.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      width: 100%;
+      text-align: left;
+    }
+
+    .periodic-legend {
+      font-size: 11px;
+      line-height: 1.35;
+      color: var(--text-secondary);
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 215, 165, 0.12);
+    }
+
+    /* Painel Direito: Inspetor Molecular */
+    #inspector-panel {
+      grid-area: right;
+      align-self: center;
+      width: 306px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 175px);
+      overflow-y: auto;
+    }
+
+    .mol-hero {
+      padding: 12px 14px;
+      border-radius: 18px;
+      background: linear-gradient(145deg, rgba(255, 157, 59, 0.14), rgba(255, 225, 190, 0.04));
+      border: 1px solid rgba(255, 198, 125, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mol-formula-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    #mol-formula {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #fff8ef;
+      text-shadow: 0 0 22px rgba(255, 157, 59, 0.35);
+    }
+
+    #mol-formula sub {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--amber-bright);
+    }
+
+    #mol-polarity {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 235, 210, 0.1);
+      border: 1px solid rgba(255, 215, 165, 0.2);
+      color: var(--amber-bright);
+      white-space: nowrap;
+    }
+
+    #mol-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .mol-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric-box {
+      padding: 9px 10px;
+      border-radius: 14px;
+      background: rgba(255, 238, 218, 0.045);
+      border: 1px solid rgba(255, 215, 165, 0.12);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .metric-value {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    #mol-note {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: rgba(15, 11, 9, 0.42);
+      border: 1px solid rgba(255, 215, 165, 0.1);
+    }
+
+    #mol-stats {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .presets-section {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 215, 165, 0.12);
+    }
+
+    .presets-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .preset-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 215, 165, 0.18);
+      background: rgba(255, 232, 200, 0.06);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: var(--radius-pill);
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .preset-btn:hover {
+      background: rgba(255, 157, 59, 0.22);
+      border-color: var(--glass-border-strong);
+      transform: translateY(-1px);
+    }
+
+    /* Dock Inferior */
+    #bottom-dock {
+      grid-area: bottom;
+      justify-self: center;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 100%;
+    }
+
+    .dock-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+
+    /* Responsividade Desktop Pequeno / Mobile */
+    @media (max-width: 980px) {
+      #hud {
+        padding: 12px;
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: auto 1fr auto auto;
+        grid-template-areas:
+          "top top"
+          "spacer spacer"
+          "left right"
+          "bottom bottom";
+      }
+
+      #periodic-panel {
+        width: 100%;
+        max-height: 230px;
+        align-self: end;
+      }
+
+      #periodic-panel.collapsed {
+        width: auto;
+        justify-self: start;
+      }
+
+      #inspector-panel {
+        width: 100%;
+        max-height: 230px;
+        align-self: end;
+      }
+    }
+
+    @media (max-width: 640px) {
+      #hud {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr auto auto auto;
+        grid-template-areas:
+          "top"
+          "spacer"
+          "right"
+          "left"
+          "bottom";
+        gap: 8px;
+        padding: 10px;
+      }
+
+      #top-bar {
+        border-radius: 20px;
+        padding: 8px 12px;
+      }
+
+      .brand-subtitle,
+      .dock-hint {
+        display: none;
+      }
+
+      #inspector-panel,
+      #periodic-panel {
+        max-height: 175px;
+        padding: 10px 12px;
+        border-radius: 20px;
+      }
+
+      .periodic-grid {
+        gap: 4px;
+      }
+
+      .element-tile {
+        min-height: 50px;
+        padding: 4px;
+      }
+
+      #mol-formula {
+        font-size: 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="studio-backdrop" aria-hidden="true"></div>
+  <video id="ar-video" playsinline muted autoplay></video>
+  <div id="canvas-container"></div>
+  <canvas id="hand-overlay"></canvas>
+  <div id="spatial-reticle" aria-hidden="true"></div>
+
+  <div id="hud">
+    <!-- Barra Superior -->
+    <header id="top-bar" class="glass-panel">
+      <div class="brand-cluster">
+        <div class="brand-orb" aria-hidden="true"></div>
+        <div class="brand-text">
+          <span class="brand-title">Laboratório Molecular Espacial</span>
+          <span class="brand-subtitle">Computação Espacial • Química VSEPR • visionOS MR</span>
+        </div>
+      </div>
+
+      <div id="status-pill" class="ok" title="Estado de entrada e ambiente">
+        <span class="status-dot"></span>
+        <span id="status-text">Modo 3D • Mouse/Toque</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-toggle-ar" class="pill-btn" type="button" title="Alternar entre Estúdio 3D e Câmera Passthrough AR">
+          <span>◎</span><span id="label-ar">Câmera AR</span>
+        </button>
+        <button id="btn-toggle-hands" class="pill-btn" type="button" title="Ativar ou desativar rastreamento de mãos MediaPipe">
+          <span>✋</span><span id="label-hands">Mãos (Webcam)</span>
+        </button>
+        <button id="btn-toggle-sound" class="pill-btn active" type="button" title="Ativar ou silenciar sintetizador de áudio (Atalho: M)">
+          <span id="icon-sound">🔊</span><span id="label-sound">Som</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Painel Esquerdo: Tabela Periódica Espacial -->
+    <aside id="periodic-panel" class="glass-panel">
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <span class="panel-kicker">Tabela Espacial</span>
+          <span class="panel-title">Elementos Atômicos</span>
+        </div>
+        <button id="btn-toggle-periodic" class="icon-btn" type="button" title="Recolher ou expandir tabela">▾</button>
+      </div>
+
+      <div class="periodic-body">
+        <div id="periodic-grid" class="periodic-grid"></div>
+        <div class="periodic-legend">
+          Toque ou clique para criar um átomo no espaço. Aproxima-os para sentir o encaixe magnético VSEPR.
+        </div>
+      </div>
+    </aside>
+
+    <!-- Painel Direito: Inspetor de Moléculas -->
+    <aside id="inspector-panel" class="glass-panel">
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <span class="panel-kicker">Inspetor Molecular</span>
+          <span class="panel-title">Análise em Tempo Real</span>
+        </div>
+      </div>
+
+      <div class="mol-hero">
+        <div class="mol-formula-row">
+          <div id="mol-formula">H<sub>2</sub>O</div>
+          <span id="mol-polarity">Polar</span>
+        </div>
+        <div id="mol-name">Água</div>
+      </div>
+
+      <div class="mol-metrics">
+        <div class="metric-box">
+          <span class="metric-label">Geometria</span>
+          <span id="mol-geometry" class="metric-value">Angular</span>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">Ângulo</span>
+          <span id="mol-angle" class="metric-value">104,5°</span>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">Massa Molar</span>
+          <span id="mol-mass" class="metric-value">18,015 g/mol</span>
+        </div>
+        <div class="metric-box">
+          <span class="metric-label">Ligações</span>
+          <span id="mol-bonds-summary" class="metric-value">2 simples</span>
+        </div>
+      </div>
+
+      <p id="mol-note">
+        Os dois pares de elétrons não-ligantes do oxigênio comprimem o ângulo H–O–H para 104,5°, gerando forte dipolo elétrico.
+      </p>
+
+      <div id="mol-stats">
+        <span id="stats-atoms">3 átomos na bancada</span>
+        <span id="stats-selected">Selecionado: Nenhum</span>
+      </div>
+
+      <div class="presets-section">
+        <span class="panel-kicker">Montar Exemplo</span>
+        <div class="presets-grid">
+          <button class="preset-btn" data-preset="H2O" type="button">H₂O</button>
+          <button class="preset-btn" data-preset="CO2" type="button">CO₂</button>
+          <button class="preset-btn" data-preset="CH4" type="button">CH₄</button>
+          <button class="preset-btn" data-preset="NH3" type="button">NH₃</button>
+          <button class="preset-btn" data-preset="CH2O" type="button">CH₂O</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Dock Inferior -->
+    <footer id="bottom-dock" class="glass-panel">
+      <button id="btn-delete-atom" class="pill-btn danger" type="button" disabled title="Remover átomo selecionado (Delete)">
+        <span>✕</span><span>Remover Átomo</span>
+      </button>
+      <button id="btn-unbond" class="pill-btn" type="button" title="Quebrar todas as ligações mantendo os átomos">
+        <span>⛓️‍💥</span><span>Desmontar Ligações</span>
+      </button>
+      <button id="btn-clear-lab" class="pill-btn danger" type="button" title="Limpar toda a bancada molecular">
+        <span>⟲</span><span>Limpar Bancada</span>
+      </button>
+      <span class="dock-hint">Arraste átomos para ligar • Arraste o fundo para girar • Scroll para zoom</span>
+    </footer>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    /* ============================================================================
+       1. CONFIGURAÇÃO QUÍMICA E CATÁLOGO MOLECULAR
+       ============================================================================ */
+    const ELEMENTS = {
+      H:  { symbol: 'H',  z: 1,  name: 'Hidrogênio', valence: 1, valenceElectrons: 1, cpk: '#f2f4f8', radius: 0.31, mass: 1.008,  en: 2.20, gridCol: 1, gridRow: 1 },
+      He: { symbol: 'He', z: 2,  name: 'Hélio',      valence: 0, valenceElectrons: 2, cpk: '#b8e8ff', radius: 0.33, mass: 4.0026, en: 0.00, gridCol: 6, gridRow: 1 },
+      C:  { symbol: 'C',  z: 6,  name: 'Carbono',    valence: 4, valenceElectrons: 4, cpk: '#3a3d42', radius: 0.50, mass: 12.011, en: 2.55, gridCol: 2, gridRow: 2 },
+      N:  { symbol: 'N',  z: 7,  name: 'Nitrogênio', valence: 3, valenceElectrons: 5, cpk: '#3b82f6', radius: 0.46, mass: 14.007, en: 3.04, gridCol: 3, gridRow: 2 },
+      O:  { symbol: 'O',  z: 8,  name: 'Oxigênio',   valence: 2, valenceElectrons: 6, cpk: '#ef4444', radius: 0.44, mass: 15.999, en: 3.44, gridCol: 4, gridRow: 2 },
+      F:  { symbol: 'F',  z: 9,  name: 'Flúor',      valence: 1, valenceElectrons: 7, cpk: '#7ee068', radius: 0.41, mass: 18.998, en: 3.98, gridCol: 5, gridRow: 2 },
+      Ne: { symbol: 'Ne', z: 10, name: 'Neônio',     valence: 0, valenceElectrons: 8, cpk: '#9ad8ff', radius: 0.42, mass: 20.180, en: 0.00, gridCol: 6, gridRow: 2 },
+      Na: { symbol: 'Na', z: 11, name: 'Sódio',      valence: 1, valenceElectrons: 1, cpk: '#a77bff', radius: 0.56, mass: 22.990, en: 0.93, gridCol: 1, gridRow: 3 },
+      P:  { symbol: 'P',  z: 15, name: 'Fósforo',    valence: 3, valenceElectrons: 5, cpk: '#ff8a2b', radius: 0.53, mass: 30.974, en: 2.19, gridCol: 3, gridRow: 3 },
+      S:  { symbol: 'S',  z: 16, name: 'Enxofre',    valence: 2, valenceElectrons: 6, cpk: '#f5d142', radius: 0.52, mass: 32.060, en: 2.58, gridCol: 4, gridRow: 3 },
+      Cl: { symbol: 'Cl', z: 17, name: 'Cloro',      valence: 1, valenceElectrons: 7, cpk: '#34d366', radius: 0.51, mass: 35.450, en: 3.16, gridCol: 5, gridRow: 3 }
+    };
+
+    const MOLECULE_CATALOG = {
+      'H:2|O:1': {
+        formulaHtml: 'H<sub>2</sub>O',
+        name: 'Água',
+        geometry: 'Angular',
+        angle: '104,5°',
+        polarity: 'Polar',
+        note: 'Os dois pares não-ligantes do oxigênio comprimem o ângulo H–O–H para 104,5°, gerando forte momento dipolar.'
+      },
+      'C:1|O:2': {
+        formulaHtml: 'CO<sub>2</sub>',
+        name: 'Dióxido de Carbono',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Duas ligações duplas O=C=O opostas a 180° cancelam os vetores dipolares, tornando a molécula apolar.'
+      },
+      'C:1|H:4': {
+        formulaHtml: 'CH<sub>4</sub>',
+        name: 'Metano',
+        geometry: 'Tetraédrica',
+        angle: '109,5°',
+        polarity: 'Apolar',
+        note: 'Quatro ligações C–H simétricas nos vértices de um tetraedro regular equilibram perfeitamente as repulsões.'
+      },
+      'H:3|N:1': {
+        formulaHtml: 'NH<sub>3</sub>',
+        name: 'Amônia',
+        geometry: 'Piramidal Trigonal',
+        angle: '107°',
+        polarity: 'Polar',
+        note: 'Um par eletrônico isolado no topo do nitrogênio empurra os três hidrogênios para baixo (~107°).'
+      },
+      'C:1|H:2|O:1': {
+        formulaHtml: 'CH<sub>2</sub>O',
+        name: 'Formaldeído (Metanal)',
+        geometry: 'Trigonal Plana',
+        angle: '120°',
+        polarity: 'Polar',
+        note: 'Carbono com ligação dupla C=O e duas ligações C–H em arranjo coplanar de 120° (hibridização sp²).'
+      },
+      'O:2': {
+        formulaHtml: 'O<sub>2</sub>',
+        name: 'Oxigênio Molecular',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Ligação dupla O=O simétrica entre dois átomos idênticos de oxigênio; gás essencial à respiração.'
+      },
+      'N:2': {
+        formulaHtml: 'N<sub>2</sub>',
+        name: 'Nitrogênio Molecular',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Ligação tripla N≡N extremamente estável, responsável por cerca de 78% da atmosfera terrestre.'
+      },
+      'H:2': {
+        formulaHtml: 'H<sub>2</sub>',
+        name: 'Hidrogênio Molecular',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Ligação covalente simples mais leve do universo, compartilhando dois elétrons 1s.'
+      },
+      'Cl:1|H:1': {
+        formulaHtml: 'HCl',
+        name: 'Cloreto de Hidrogênio',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Polar',
+        note: 'A alta eletronegatividade do cloro atrai a nuvem eletrônica, criando um forte dipolo covalente.'
+      },
+      'Cl:1|Na:1': {
+        formulaHtml: 'NaCl',
+        name: 'Cloreto de Sódio (Par Iônico)',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Iônica / Polar',
+        note: 'Transferência acentuada de densidade eletrônica do sódio (Na) para o cloro (Cl), formando ligação altamente polar.'
+      },
+      'H:2|O:2': {
+        formulaHtml: 'H<sub>2</sub>O<sub>2</sub>',
+        name: 'Peróxido de Hidrogênio',
+        geometry: 'Angular (Não-planar)',
+        angle: '104,5°',
+        polarity: 'Polar',
+        note: 'Ponte peróxido O–O com ângulos H–O–O próximos a 104,5° e torção diedral que reduz repulsão entre pares livres.'
+      },
+      'H:2|S:1': {
+        formulaHtml: 'H<sub>2</sub>S',
+        name: 'Sulfeto de Hidrogênio',
+        geometry: 'Angular',
+        angle: '104,5°',
+        polarity: 'Polar',
+        note: 'Análogo sulfurado da água, com dois pares isolados no enxofre conferindo geometria angular.'
+      },
+      'F:1|H:1': {
+        formulaHtml: 'HF',
+        name: 'Fluoreto de Hidrogênio',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Polar',
+        note: 'Diferença extrema de eletronegatividade entre H e F produz ligações de hidrogênio muito intensas.'
+      },
+      'C:1|Cl:4': {
+        formulaHtml: 'CCl<sub>4</sub>',
+        name: 'Tetracloreto de Carbono',
+        geometry: 'Tetraédrica',
+        angle: '109,5°',
+        polarity: 'Apolar',
+        note: 'Quatro átomos de cloro simétricos a 109,5° anulam os momentos dipolares individuais.'
+      },
+      'C:1|F:4': {
+        formulaHtml: 'CF<sub>4</sub>',
+        name: 'Tetrafluoreto de Carbono',
+        geometry: 'Tetraédrica',
+        angle: '109,5°',
+        polarity: 'Apolar',
+        note: 'Simetria tetraédrica perfeita torna o gás apolar apesar das ligações C–F fortemente polarizadas.'
+      },
+      'H:3|P:1': {
+        formulaHtml: 'PH<sub>3</sub>',
+        name: 'Fosfina',
+        geometry: 'Piramidal Trigonal',
+        angle: '107°',
+        polarity: 'Levemente Polar',
+        note: 'Estrutura piramidal análoga à amônia, com o fósforo como átomo central e um par isolado.'
+      },
+      'Cl:2': {
+        formulaHtml: 'Cl<sub>2</sub>',
+        name: 'Cloro Molecular',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Ligação covalente simples simétrica entre dois halogênios de eletronegatividade idêntica.'
+      },
+      'F:2': {
+        formulaHtml: 'F<sub>2</sub>',
+        name: 'Flúor Molecular',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Dímero simétrico do elemento mais eletronegativo da tabela periódica.'
+      },
+      'F:1|Na:1': {
+        formulaHtml: 'NaF',
+        name: 'Fluoreto de Sódio',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Iônica / Polar',
+        note: 'Par iônico de altíssima polaridade entre metal alcalino e halogênio.'
+      },
+      'C:1|H:1|N:1': {
+        formulaHtml: 'HCN',
+        name: 'Ácido Cianídrico',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Polar',
+        note: 'Ligação tripla C≡N e ligação simples H–C alinhadas em 180° com forte dipolo na extremidade do nitrogênio.'
+      },
+      'C:2|H:4': {
+        formulaHtml: 'C<sub>2</sub>H<sub>4</sub>',
+        name: 'Eteno (Etileno)',
+        geometry: 'Trigonal Plana',
+        angle: '120°',
+        polarity: 'Apolar',
+        note: 'Dois carbonos unidos por ligação dupla C=C mantendo todos os 6 átomos no mesmo plano.'
+      },
+      'C:2|H:2': {
+        formulaHtml: 'C<sub>2</sub>H<sub>2</sub>',
+        name: 'Etino (Acetileno)',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Apolar',
+        note: 'Ligação tripla C≡C alinha os quatro átomos em uma reta perfeita de 180°.'
+      },
+      'C:2|H:6': {
+        formulaHtml: 'C<sub>2</sub>H<sub>6</sub>',
+        name: 'Etano',
+        geometry: 'Tetraédrica',
+        angle: '109,5°',
+        polarity: 'Apolar',
+        note: 'Hidrocarboneto saturado com dois centros tetraédricos ligados por ligação simples C–C.'
+      },
+      'C:1|H:4|O:1': {
+        formulaHtml: 'CH<sub>3</sub>OH',
+        name: 'Metanol',
+        geometry: 'Tetraédrica + Angular',
+        angle: '109,5° / 104,5°',
+        polarity: 'Polar',
+        note: 'Grupo hidroxila (–OH) angular confere polaridade e capacidade de formar pontes de hidrogênio.'
+      },
+      'Cl:3|P:1': {
+        formulaHtml: 'PCl<sub>3</sub>',
+        name: 'Tricloreto de Fósforo',
+        geometry: 'Piramidal Trigonal',
+        angle: '107°',
+        polarity: 'Polar',
+        note: 'Par eletrônico isolado no fósforo resulta em geometria piramidal assimétrica.'
+      },
+      'C:1|O:1': {
+        formulaHtml: 'CO',
+        name: 'Monóxido de Carbono',
+        geometry: 'Linear',
+        angle: '180°',
+        polarity: 'Levemente Polar',
+        note: 'Molécula diatômica com ordem de ligação elevada entre carbono e oxigênio.'
+      },
+      'O:3|S:1': {
+        formulaHtml: 'SO<sub>3</sub>',
+        name: 'Trióxido de Enxofre',
+        geometry: 'Trigonal Plana',
+        angle: '120°',
+        polarity: 'Apolar',
+        note: 'Arranjo trigonal plano simétrico a 120° anula os dipolos das ligações S–O.'
+      }
+    };
+
+    function buildCompositionKey(atoms) {
+      const counts = {};
+      for (const atom of atoms) {
+        counts[atom.symbol] = (counts[atom.symbol] || 0) + 1;
+      }
+      return Object.keys(counts)
+        .sort()
+        .map((sym) => `${sym}:${counts[sym]}`)
+        .join('|');
+    }
+
+    function buildHillFormulaHtml(atoms) {
+      const counts = {};
+      for (const atom of atoms) {
+        counts[atom.symbol] = (counts[atom.symbol] || 0) + 1;
+      }
+      const keys = Object.keys(counts);
+      const ordered = [];
+      if (counts.C) {
+        ordered.push('C');
+        if (counts.H) ordered.push('H');
+        for (const k of keys.sort()) {
+          if (k !== 'C' && k !== 'H') ordered.push(k);
+        }
+      } else {
+        ordered.push(...keys.sort());
+      }
+      return ordered
+        .map((sym) => (counts[sym] > 1 ? `${sym}<sub>${counts[sym]}</sub>` : sym))
+        .join('');
+    }
+
+    /* ============================================================================
+       2. MOTOR DE ÁUDIO PROCEDURAL (Web Audio API)
+       ============================================================================ */
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.masterGain = null;
+        this.muted = false;
+        this.lastHoverAt = 0;
+      }
+
+      unlock() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.value = this.muted ? 0 : 0.34;
+          this.masterGain.connect(this.ctx.destination);
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+
+      setMuted(muted) {
+        this.muted = muted;
+        if (this.masterGain && this.ctx) {
+          this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.34, this.ctx.currentTime, 0.02);
+        }
+      }
+
+      _ready() {
+        if (this.muted) return false;
+        this.unlock();
+        return Boolean(this.ctx && this.masterGain && this.ctx.state === 'running');
+      }
+
+      playHover() {
+        const nowMs = performance.now();
+        if (nowMs - this.lastHoverAt < 55) return;
+        this.lastHoverAt = nowMs;
+        if (!this._ready()) return;
+
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1480, t);
+        osc.frequency.exponentialRampToValueAtTime(1920, t + 0.032);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.06, t + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+        osc.connect(gain).connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.05);
+      }
+
+      playUiClick() {
+        if (!this._ready()) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(920, t);
+        osc.frequency.exponentialRampToValueAtTime(1320, t + 0.045);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.11, t + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+        osc.connect(gain).connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.075);
+      }
+
+      playSpawn(atomicMass = 12) {
+        if (!this._ready()) return;
+        const t = this.ctx.currentTime;
+        // Átomos mais leves soam mais agudos; átomos mais pesados, mais graves
+        const baseFreq = Math.max(170, Math.min(640, 560 - atomicMass * 10.5));
+        const osc = this.ctx.createOscillator();
+        const sub = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = 'sine';
+        sub.type = 'triangle';
+        osc.frequency.setValueAtTime(baseFreq * 0.85, t);
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, t + 0.09);
+        sub.frequency.setValueAtTime(baseFreq * 1.5, t);
+
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.22, t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+
+        osc.connect(gain);
+        sub.connect(gain);
+        gain.connect(this.masterGain);
+
+        osc.start(t);
+        sub.start(t);
+        osc.stop(t + 0.26);
+        sub.stop(t + 0.26);
+      }
+
+      playMagneticSnap(order = 1) {
+        if (!this._ready()) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const click = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        const clickGain = this.ctx.createGain();
+
+        const startFreq = 260 + order * 60;
+        const endFreq = 690 + order * 140;
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(startFreq, t);
+        osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.075);
+
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.26, t + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+
+        click.type = 'triangle';
+        click.frequency.setValueAtTime(1450, t + 0.025);
+        click.frequency.exponentialRampToValueAtTime(760, t + 0.065);
+        clickGain.gain.setValueAtTime(0.0001, t + 0.02);
+        clickGain.gain.linearRampToValueAtTime(0.14, t + 0.028);
+        clickGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+
+        osc.connect(gain).connect(this.masterGain);
+        click.connect(clickGain).connect(this.masterGain);
+
+        osc.start(t);
+        osc.stop(t + 0.18);
+        click.start(t + 0.02);
+        click.stop(t + 0.095);
+      }
+
+      playMoleculeComplete() {
+        if (!this._ready()) return;
+        const t = this.ctx.currentTime;
+        // Acorde etéreo Fmaj9 / espaço (3 vozes suaves)
+        const notes = [523.25, 659.25, 783.99];
+        notes.forEach((freq, idx) => {
+          const start = t + idx * 0.065;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.linearRampToValueAtTime(0.14, start + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.68);
+          osc.connect(gain).connect(this.masterGain);
+          osc.start(start);
+          osc.stop(start + 0.72);
+        });
+      }
+
+      playClear() {
+        if (!this._ready()) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(520, t);
+        osc.frequency.exponentialRampToValueAtTime(145, t + 0.24);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.2, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+        osc.connect(gain).connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.28);
+      }
+    }
+
+    /* ============================================================================
+       3. MOTOR MOLECULAR, LIGAÇÕES E SOLVER VSEPR
+       ============================================================================ */
+    const UP_AXIS = new THREE.Vector3(0, 1, 0);
+    const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+    function disposeObject3D(root) {
+      root.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (mat.map) mat.map.dispose();
+            mat.dispose();
+          }
+        }
+      });
+    }
+
+    function createAtomLabelTexture(symbol, cpkHex) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+
+      ctx.clearRect(0, 0, 128, 128);
+      ctx.beginPath();
+      ctx.arc(64, 64, 48, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(18, 13, 10, 0.78)';
+      ctx.fill();
+
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = cpkHex;
+      ctx.stroke();
+
+      ctx.font = '700 46px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff9f2';
+      ctx.fillText(symbol, 64, 66);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    class MolecularEngine {
+      constructor(workspaceGroup, soundEngine, onAnalysisChange) {
+        this.root = workspaceGroup;
+        this.sound = soundEngine;
+        this.onAnalysisChange = onAnalysisChange;
+
+        this.atoms = [];
+        this.bonds = [];
+        this.nextAtomId = 1;
+        this.selectedAtom = null;
+        this.hoveredAtom = null;
+        this.lastRecognizedKey = null;
+
+        this.atomsGroup = new THREE.Group();
+        this.bondsGroup = new THREE.Group();
+        this.previewGroup = new THREE.Group();
+        this.root.add(this.bondsGroup);
+        this.root.add(this.atomsGroup);
+        this.root.add(this.previewGroup);
+
+        // Pré-ligação magnética visual
+        this.previewPair = null;
+        this.previewLineGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(),
+          new THREE.Vector3()
+        ]);
+        this.previewLineMat = new THREE.LineBasicMaterial({
+          color: 0xffb35c,
+          transparent: true,
+          opacity: 0.85
+        });
+        this.previewLine = new THREE.Line(this.previewLineGeo, this.previewLineMat);
+        this.previewGroup.add(this.previewLine);
+
+        const ringGeo = new THREE.RingGeometry(0.14, 0.21, 32);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0xffc670,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.75
+        });
+        this.previewRingA = new THREE.Mesh(ringGeo, ringMat);
+        this.previewRingB = new THREE.Mesh(ringGeo, ringMat.clone());
+        this.previewGroup.add(this.previewRingA, this.previewRingB);
+        this.previewGroup.visible = false;
+
+        this.sharedSphereGeo = new THREE.SphereGeometry(1, 36, 28);
+        this.sharedValenceGeo = new THREE.SphereGeometry(0.052, 14, 14);
+        this.sharedBondCylGeo = new THREE.CylinderGeometry(0.078, 0.078, 1, 20);
+        this.sharedHaloGeo = new THREE.TorusGeometry(1, 0.055, 16, 48);
+      }
+
+      spawnAtom(symbol, position = null, { silent = false } = {}) {
+        const spec = ELEMENTS[symbol];
+        if (!spec) return null;
+
+        const group = new THREE.Group();
+        const spawnPos = position
+          ? position.clone()
+          : new THREE.Vector3(
+              (Math.random() - 0.5) * 1.4,
+              (Math.random() - 0.5) * 0.8,
+              (Math.random() - 0.5) * 0.9
+            );
+        group.position.copy(spawnPos);
+        group.scale.setScalar(0.01);
+
+        const baseColor = new THREE.Color(spec.cpk);
+        const sphereMat = new THREE.MeshPhysicalMaterial({
+          color: baseColor,
+          roughness: 0.16,
+          metalness: 0.06,
+          clearcoat: 0.94,
+          clearcoatRoughness: 0.11,
+          reflectivity: 0.92,
+          emissive: baseColor.clone().multiplyScalar(0.09)
+        });
+
+        const sphere = new THREE.Mesh(this.sharedSphereGeo, sphereMat);
+        sphere.scale.setScalar(spec.radius);
+        sphere.castShadow = true;
+        sphere.receiveShadow = true;
+        group.add(sphere);
+
+        // Halo de seleção / hover
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: 0xffb35c,
+          transparent: true,
+          opacity: 0.0
+        });
+        const halo = new THREE.Mesh(this.sharedHaloGeo, haloMat);
+        halo.scale.setScalar(spec.radius * 1.24);
+        group.add(halo);
+
+        // Rótulo Sprite nítido
+        const labelTex = createAtomLabelTexture(spec.symbol, spec.cpk);
+        const labelMat = new THREE.SpriteMaterial({
+          map: labelTex,
+          transparent: true,
+          depthTest: false,
+          depthWrite: false
+        });
+        const label = new THREE.Sprite(labelMat);
+        label.scale.set(0.36, 0.36, 1);
+        label.position.set(0, spec.radius + 0.25, 0);
+        label.renderOrder = 5;
+        group.add(label);
+
+        // Indicadores de valência disponível (anel + pontos orbitais)
+        const valenceGroup = new THREE.Group();
+        const valenceRingGeo = new THREE.RingGeometry(spec.radius * 1.28, spec.radius * 1.33, 40);
+        const valenceRingMat = new THREE.MeshBasicMaterial({
+          color: 0xffab4d,
+          transparent: true,
+          opacity: 0.26,
+          side: THREE.DoubleSide
+        });
+        const valenceRing = new THREE.Mesh(valenceRingGeo, valenceRingMat);
+        valenceRing.rotation.x = Math.PI * 0.38;
+        valenceGroup.add(valenceRing);
+
+        const valenceDots = [];
+        for (let i = 0; i < spec.valence; i++) {
+          const dotMat = new THREE.MeshBasicMaterial({
+            color: 0xffd089,
+            transparent: true,
+            opacity: 0.92
+          });
+          const dot = new THREE.Mesh(this.sharedValenceGeo, dotMat);
+          valenceGroup.add(dot);
+          valenceDots.push(dot);
+        }
+        group.add(valenceGroup);
+
+        const atom = {
+          id: this.nextAtomId++,
+          symbol: spec.symbol,
+          spec,
+          group,
+          sphere,
+          halo,
+          label,
+          valenceGroup,
+          valenceRing,
+          valenceDots,
+          targetPos: spawnPos.clone(),
+          spawnScale: 0.01,
+          phaseOffset: Math.random() * Math.PI * 2
+        };
+
+        sphere.userData.atom = atom;
+        this.atoms.push(atom);
+        this.atomsGroup.add(group);
+        this._refreshValenceVisuals(atom);
+
+        if (!silent) {
+          this.sound.playSpawn(spec.mass);
+        }
+        this.selectAtom(atom);
+        this.notifyAnalysis();
+        return atom;
+      }
+
+      getUsedValence(atom) {
+        let sum = 0;
+        for (const bond of this.bonds) {
+          if (bond.a === atom || bond.b === atom) sum += bond.order;
+        }
+        return sum;
+      }
+
+      getFreeValence(atom) {
+        return Math.max(0, atom.spec.valence - this.getUsedValence(atom));
+      }
+
+      getNeighbors(atom) {
+        const list = [];
+        for (const bond of this.bonds) {
+          if (bond.a === atom) list.push({ atom: bond.b, bond });
+          else if (bond.b === atom) list.push({ atom: bond.a, bond });
+        }
+        return list;
+      }
+
+      findBond(a, b) {
+        return this.bonds.find(
+          (bond) => (bond.a === a && bond.b === b) || (bond.a === b && bond.b === a)
+        );
+      }
+
+      getConnectedComponent(startAtom) {
+        const visited = new Set([startAtom]);
+        const queue = [startAtom];
+        while (queue.length > 0) {
+          const curr = queue.shift();
+          for (const { atom: nb } of this.getNeighbors(curr)) {
+            if (!visited.has(nb)) {
+              visited.add(nb);
+              queue.push(nb);
+            }
+          }
+        }
+        return Array.from(visited);
+      }
+
+      getAllComponents() {
+        const visited = new Set();
+        const comps = [];
+        for (const atom of this.atoms) {
+          if (visited.has(atom)) continue;
+          const comp = this.getConnectedComponent(atom);
+          for (const a of comp) visited.add(a);
+          comps.push(comp);
+        }
+        return comps;
+      }
+
+      _refreshValenceVisuals(atom) {
+        const free = this.getFreeValence(atom);
+        atom.valenceGroup.visible = free > 0;
+        atom.valenceDots.forEach((dot, idx) => {
+          dot.visible = idx < free;
+        });
+      }
+
+      _idealBondLength(a, b, order = 1) {
+        const base = a.spec.radius + b.spec.radius + 0.64;
+        if (order === 2) return base * 0.89;
+        if (order === 3) return base * 0.83;
+        return base;
+      }
+
+      _determineInitialOrder(a, b) {
+        const freeA = this.getFreeValence(a);
+        const freeB = this.getFreeValence(b);
+        const degA = this.getNeighbors(a).length;
+        const degB = this.getNeighbors(b).length;
+
+        // N₂: tripla quando ambos os nitrogênios estão livres
+        if (a.symbol === 'N' && b.symbol === 'N' && degA === 0 && degB === 0 && freeA >= 3 && freeB >= 3) {
+          return 3;
+        }
+        // O₂: dupla quando ambos os oxigênios estão livres
+        if (a.symbol === 'O' && b.symbol === 'O' && degA === 0 && degB === 0 && freeA >= 2 && freeB >= 2) {
+          return 2;
+        }
+        // C=O ou C=S (ex.: CO₂, CH₂O, SO₃): dupla quando o O/S terminal ainda não tem ligações
+        if (
+          ((a.symbol === 'C' && (b.symbol === 'O' || b.symbol === 'S') && degB === 0) ||
+           (b.symbol === 'C' && (a.symbol === 'O' || a.symbol === 'S') && degA === 0)) &&
+          freeA >= 2 && freeB >= 2
+        ) {
+          return 2;
+        }
+        if (
+          ((a.symbol === 'S' && b.symbol === 'O' && degB === 0) ||
+           (b.symbol === 'S' && a.symbol === 'O' && degA === 0)) &&
+          freeA >= 2 && freeB >= 2
+        ) {
+          return 2;
+        }
+        return 1;
+      }
+
+      _canAutoRelaxForBond(atom) {
+        if (this.getFreeValence(atom) > 0) return true;
+        return this.bonds.some((bond) => (bond.a === atom || bond.b === atom) && bond.order > 1);
+      }
+
+      _relaxOneMultipleBond(atom) {
+        const multi = this.bonds.find((bond) => (bond.a === atom || bond.b === atom) && bond.order > 1);
+        if (!multi) return false;
+        this._setBondOrder(multi, multi.order - 1);
+        return true;
+      }
+
+      _createBondMeshes(order) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshPhysicalMaterial({
+          color: 0xd9cfc4,
+          roughness: 0.24,
+          metalness: 0.2,
+          clearcoat: 0.65,
+          emissive: new THREE.Color(0xff9d3b).multiplyScalar(0.06)
+        });
+        const meshes = [];
+        for (let i = 0; i < order; i++) {
+          const cyl = new THREE.Mesh(this.sharedBondCylGeo, mat);
+          cyl.castShadow = true;
+          cyl.receiveShadow = true;
+          group.add(cyl);
+          meshes.push(cyl);
+        }
+        return { group, meshes, mat };
+      }
+
+      _setBondOrder(bond, newOrder) {
+        if (bond.order === newOrder) return;
+        this.bondsGroup.remove(bond.group);
+        disposeObject3D(bond.group);
+        const created = this._createBondMeshes(newOrder);
+        bond.order = newOrder;
+        bond.group = created.group;
+        bond.meshes = created.meshes;
+        this.bondsGroup.add(bond.group);
+        this._refreshValenceVisuals(bond.a);
+        this._refreshValenceVisuals(bond.b);
+      }
+
+      createBond(a, b, forcedOrder = null, { silent = false } = {}) {
+        if (!a || !b || a === b) return null;
+        if (this.findBond(a, b)) return null;
+
+        if (this.getFreeValence(a) === 0 && !this._relaxOneMultipleBond(a)) return null;
+        if (this.getFreeValence(b) === 0 && !this._relaxOneMultipleBond(b)) return null;
+
+        const maxAllowed = Math.min(this.getFreeValence(a), this.getFreeValence(b));
+        if (maxAllowed <= 0) return null;
+
+        const order = forcedOrder
+          ? Math.min(forcedOrder, maxAllowed)
+          : Math.min(this._determineInitialOrder(a, b), maxAllowed);
+
+        const created = this._createBondMeshes(order);
+        const bond = {
+          a,
+          b,
+          order,
+          group: created.group,
+          meshes: created.meshes
+        };
+
+        this.bonds.push(bond);
+        this.bondsGroup.add(bond.group);
+
+        this._refreshValenceVisuals(a);
+        this._refreshValenceVisuals(b);
+        this.solveVSEPRForComponent(a);
+
+        if (!silent) {
+          this.sound.playMagneticSnap(order);
+        }
+
+        this.notifyAnalysis(!silent);
+        return bond;
+      }
+
+      /* Vetores unitários ideais VSEPR ao redor de um átomo central */
+      _getIdealVSEPRVectors(totalNeighbors, lonePairs) {
+        const vecs = [];
+        if (totalNeighbors === 1) {
+          vecs.push(new THREE.Vector3(1, 0, 0));
+          return vecs;
+        }
+        if (totalNeighbors === 2) {
+          if (lonePairs === 0) {
+            // Linear 180°
+            vecs.push(new THREE.Vector3(1, 0, 0));
+            vecs.push(new THREE.Vector3(-1, 0, 0));
+          } else {
+            // Angular 104.5° (ex.: H₂O, H₂S)
+            const halfAngle = THREE.MathUtils.degToRad(104.5 / 2);
+            vecs.push(new THREE.Vector3(Math.sin(halfAngle), Math.cos(halfAngle), 0));
+            vecs.push(new THREE.Vector3(-Math.sin(halfAngle), Math.cos(halfAngle), 0));
+          }
+          return vecs;
+        }
+        if (totalNeighbors === 3) {
+          if (lonePairs === 0) {
+            // Trigonal Plana 120° (ex.: CH₂O, SO₃)
+            for (let i = 0; i < 3; i++) {
+              const ang = (i * 2 * Math.PI) / 3;
+              vecs.push(new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0));
+            }
+          } else {
+            // Piramidal Trigonal ~107° (ex.: NH₃, PH₃)
+            const bondAngle = THREE.MathUtils.degToRad(107);
+            const sinPhi = Math.sqrt((2 / 3) * (1 - Math.cos(bondAngle)));
+            const cosPhi = Math.sqrt(Math.max(0, 1 - sinPhi * sinPhi));
+            for (let i = 0; i < 3; i++) {
+              const theta = (i * 2 * Math.PI) / 3;
+              vecs.push(new THREE.Vector3(
+                sinPhi * Math.cos(theta),
+                -cosPhi,
+                sinPhi * Math.sin(theta)
+              ).normalize());
+            }
+          }
+          return vecs;
+        }
+        // Tetraédrica 109.5° (ex.: CH₄, CCl₄)
+        const raw = [
+          new THREE.Vector3(1, 1, 1),
+          new THREE.Vector3(1, -1, -1),
+          new THREE.Vector3(-1, 1, -1),
+          new THREE.Vector3(-1, -1, 1)
+        ];
+        for (const v of raw) vecs.push(v.normalize());
+        if (totalNeighbors <= 4) return vecs.slice(0, totalNeighbors);
+
+        // Fallback esférico para coordenações excepcionais > 4
+        const golden = Math.PI * (3 - Math.sqrt(5));
+        const extra = [];
+        for (let i = 0; i < totalNeighbors; i++) {
+          const y = 1 - (i / (totalNeighbors - 1)) * 2;
+          const r = Math.sqrt(Math.max(0, 1 - y * y));
+          const theta = golden * i;
+          extra.push(new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r));
+        }
+        return extra;
+      }
+
+      _estimateLonePairs(atom, bondOrderSum) {
+        const freeElectrons = atom.spec.valenceElectrons - bondOrderSum;
+        return Math.max(0, Math.floor(freeElectrons / 2));
+      }
+
+      solveVSEPRForComponent(seedAtom) {
+        const component = this.getConnectedComponent(seedAtom);
+        if (component.length <= 1) return;
+
+        // Centro principal: maior número de vizinhos; desempate por maior valência/massa
+        const root = [...component].sort((a, b) => {
+          const da = this.getNeighbors(a).length;
+          const db = this.getNeighbors(b).length;
+          if (db !== da) return db - da;
+          if (b.spec.valence !== a.spec.valence) return b.spec.valence - a.spec.valence;
+          return b.spec.mass - a.spec.mass;
+        })[0];
+
+        const placed = new Set([root]);
+        const queue = [{ atom: root, parent: null }];
+
+        while (queue.length > 0) {
+          const { atom: center, parent } = queue.shift();
+          const neighbors = this.getNeighbors(center);
+          if (neighbors.length === 0) continue;
+
+          const bondSum = this.getUsedValence(center);
+          const lonePairs = this._estimateLonePairs(center, bondSum);
+          const idealDirs = this._getIdealVSEPRVectors(neighbors.length, lonePairs);
+
+          // Alinha idealDirs[0] com a direção já existente para evitar giros bruscos
+          let refDir = null;
+          let orderedNeighbors = [...neighbors];
+
+          if (parent) {
+            const pIdx = orderedNeighbors.findIndex((n) => n.atom === parent);
+            if (pIdx > 0) {
+              const [pItem] = orderedNeighbors.splice(pIdx, 1);
+              orderedNeighbors.unshift(pItem);
+            }
+            refDir = parent.targetPos.clone().sub(center.targetPos);
+          } else {
+            // Prioriza ligante mais pesado como âncora visual
+            orderedNeighbors.sort((x, y) => y.atom.spec.mass - x.atom.spec.mass);
+            refDir = orderedNeighbors[0].atom.targetPos.clone().sub(center.targetPos);
+          }
+
+          if (refDir.lengthSq() < 1e-4) {
+            refDir.set(1, 0.25, 0).normalize();
+          } else {
+            refDir.normalize();
+          }
+
+          const alignQuat = new THREE.Quaternion().setFromUnitVectors(
+            idealDirs[0].clone().normalize(),
+            refDir
+          );
+
+          // Torção diedral suave ao redor do eixo pai para centros secundários (ex.: H₂O₂, C₂H₆)
+          if (parent && orderedNeighbors.length > 1) {
+            const twist = new THREE.Quaternion().setFromAxisAngle(refDir, Math.PI / 3);
+            alignQuat.premultiply(twist);
+          }
+
+          for (let i = 0; i < orderedNeighbors.length; i++) {
+            const { atom: child, bond } = orderedNeighbors[i];
+            if (placed.has(child)) continue;
+
+            const dir = idealDirs[i].clone().applyQuaternion(alignQuat).normalize();
+            const len = this._idealBondLength(center, child, bond.order);
+            child.targetPos.copy(center.targetPos).addScaledVector(dir, len);
+
+            placed.add(child);
+            queue.push({ atom: child, parent: center });
+          }
+        }
+      }
+
+      findMagneticCandidate(movingAtom) {
+        if (!movingAtom) return null;
+        const movingComp = new Set(this.getConnectedComponent(movingAtom));
+        let best = null;
+        let bestDist = Infinity;
+
+        for (const a of movingComp) {
+          if (!this._canAutoRelaxForBond(a)) continue;
+          for (const b of this.atoms) {
+            if (movingComp.has(b)) continue;
+            if (!this._canAutoRelaxForBond(b)) continue;
+
+            const dist = a.targetPos.distanceTo(b.targetPos);
+            const ideal = this._idealBondLength(a, b, 1);
+            const previewThreshold = ideal * 2.15;
+            const snapThreshold = ideal * 1.48;
+
+            if (dist < previewThreshold && dist < bestDist) {
+              bestDist = dist;
+              best = {
+                a,
+                b,
+                distance: dist,
+                shouldSnap: dist < snapThreshold
+              };
+            }
+          }
+        }
+        return best;
+      }
+
+      setMagneticPreview(candidate) {
+        this.previewPair = candidate;
+        this.previewGroup.visible = Boolean(candidate);
+      }
+
+      translateComponent(atom, delta) {
+        const comp = this.getConnectedComponent(atom);
+        for (const member of comp) {
+          member.targetPos.add(delta);
+          member.group.position.add(delta);
+        }
+      }
+
+      selectAtom(atom) {
+        this.selectedAtom = atom || null;
+        for (const a of this.atoms) {
+          const isSel = a === this.selectedAtom;
+          const isHov = a === this.hoveredAtom;
+          a.halo.material.opacity = isSel ? 0.92 : isHov ? 0.45 : 0.0;
+          a.halo.material.color.setHex(isSel ? 0xffa63f : 0xffe2b5);
+        }
+      }
+
+      setHoveredAtom(atom) {
+        this.hoveredAtom = atom || null;
+        for (const a of this.atoms) {
+          const isSel = a === this.selectedAtom;
+          const isHov = a === this.hoveredAtom;
+          a.halo.material.opacity = isSel ? 0.92 : isHov ? 0.45 : 0.0;
+          a.halo.material.color.setHex(isSel ? 0xffa63f : 0xffe2b5);
+        }
+      }
+
+      deleteAtom(atom) {
+        if (!atom) return;
+        const removedBonds = this.bonds.filter((bond) => bond.a === atom || bond.b === atom);
+        const affectedNeighbors = [];
+
+        for (const bond of removedBonds) {
+          const other = bond.a === atom ? bond.b : bond.a;
+          affectedNeighbors.push(other);
+          this.bondsGroup.remove(bond.group);
+          disposeObject3D(bond.group);
+        }
+        this.bonds = this.bonds.filter((bond) => bond.a !== atom && bond.b !== atom);
+
+        this.atomsGroup.remove(atom.group);
+        disposeObject3D(atom.group);
+        this.atoms = this.atoms.filter((a) => a !== atom);
+
+        if (this.selectedAtom === atom) this.selectedAtom = null;
+        if (this.hoveredAtom === atom) this.hoveredAtom = null;
+
+        for (const nb of affectedNeighbors) {
+          this._refreshValenceVisuals(nb);
+          this.solveVSEPRForComponent(nb);
+        }
+
+        this.setMagneticPreview(null);
+        this.sound.playClear();
+        this.notifyAnalysis();
+      }
+
+      unbondAll() {
+        if (this.bonds.length === 0) return;
+        for (const bond of this.bonds) {
+          this.bondsGroup.remove(bond.group);
+          disposeObject3D(bond.group);
+        }
+        this.bonds = [];
+        for (const atom of this.atoms) {
+          this._refreshValenceVisuals(atom);
+        }
+        this.setMagneticPreview(null);
+        this.sound.playClear();
+        this.notifyAnalysis();
+      }
+
+      clearAll({ silent = false } = {}) {
+        for (const bond of this.bonds) {
+          this.bondsGroup.remove(bond.group);
+          disposeObject3D(bond.group);
+        }
+        for (const atom of this.atoms) {
+          this.atomsGroup.remove(atom.group);
+          disposeObject3D(atom.group);
+        }
+        this.bonds = [];
+        this.atoms = [];
+        this.selectedAtom = null;
+        this.hoveredAtom = null;
+        this.lastRecognizedKey = null;
+        this.setMagneticPreview(null);
+        if (!silent) this.sound.playClear();
+        this.notifyAnalysis();
+      }
+
+      buildPreset(presetName) {
+        this.clearAll({ silent: true });
+
+        if (presetName === 'H2O') {
+          const o = this.spawnAtom('O', new THREE.Vector3(0, 0.15, 0), { silent: true });
+          const h1 = this.spawnAtom('H', new THREE.Vector3(-0.95, -0.45, 0), { silent: true });
+          const h2 = this.spawnAtom('H', new THREE.Vector3(0.95, -0.45, 0), { silent: true });
+          this.createBond(o, h1, 1, { silent: true });
+          this.createBond(o, h2, 1, { silent: true });
+          this.selectAtom(o);
+        } else if (presetName === 'CO2') {
+          const c = this.spawnAtom('C', new THREE.Vector3(0, 0.1, 0), { silent: true });
+          const o1 = this.spawnAtom('O', new THREE.Vector3(-1.35, 0.1, 0), { silent: true });
+          const o2 = this.spawnAtom('O', new THREE.Vector3(1.35, 0.1, 0), { silent: true });
+          this.createBond(c, o1, 2, { silent: true });
+          this.createBond(c, o2, 2, { silent: true });
+          this.selectAtom(c);
+        } else if (presetName === 'CH4') {
+          const c = this.spawnAtom('C', new THREE.Vector3(0, 0.1, 0), { silent: true });
+          const offsets = [
+            new THREE.Vector3(0, 1.15, 0),
+            new THREE.Vector3(1.05, -0.35, 0.55),
+            new THREE.Vector3(-1.05, -0.35, 0.55),
+            new THREE.Vector3(0, -0.35, -1.1)
+          ];
+          for (const off of offsets) {
+            const h = this.spawnAtom('H', off.clone(), { silent: true });
+            this.createBond(c, h, 1, { silent: true });
+          }
+          this.selectAtom(c);
+        } else if (presetName === 'NH3') {
+          const n = this.spawnAtom('N', new THREE.Vector3(0, 0.25, 0), { silent: true });
+          const offsets = [
+            new THREE.Vector3(1.0, -0.45, 0.2),
+            new THREE.Vector3(-0.85, -0.45, 0.65),
+            new THREE.Vector3(-0.15, -0.45, -1.0)
+          ];
+          for (const off of offsets) {
+            const h = this.spawnAtom('H', off.clone(), { silent: true });
+            this.createBond(n, h, 1, { silent: true });
+          }
+          this.selectAtom(n);
+        } else if (presetName === 'CH2O') {
+          const c = this.spawnAtom('C', new THREE.Vector3(0, 0.1, 0), { silent: true });
+          const o = this.spawnAtom('O', new THREE.Vector3(0, 1.35, 0), { silent: true });
+          const h1 = this.spawnAtom('H', new THREE.Vector3(-1.0, -0.65, 0), { silent: true });
+          const h2 = this.spawnAtom('H', new THREE.Vector3(1.0, -0.65, 0), { silent: true });
+          this.createBond(c, o, 2, { silent: true });
+          this.createBond(c, h1, 1, { silent: true });
+          this.createBond(c, h2, 1, { silent: true });
+          this.selectAtom(c);
+        }
+
+        this.sound.playMoleculeComplete();
+        this.notifyAnalysis(false);
+      }
+
+      analyzeActiveMolecule() {
+        if (this.atoms.length === 0) {
+          return {
+            empty: true,
+            formulaHtml: '—',
+            name: 'Bancada Vazia',
+            geometry: '—',
+            angle: '—',
+            mass: '0,000 g/mol',
+            polarity: 'Aguardando átomos',
+            bondsSummary: '0 ligações',
+            note: 'Selecione elementos na Tabela Espacial à esquerda ou escolha um exemplo pronto para iniciar a montagem VSEPR.',
+            atomCount: 0,
+            selectedSymbol: 'Nenhum'
+          };
+        }
+
+        const comps = this.getAllComponents();
+        let activeComp = comps[0];
+        if (this.selectedAtom) {
+          const found = comps.find((c) => c.includes(this.selectedAtom));
+          if (found) activeComp = found;
+        } else {
+          activeComp = [...comps].sort((a, b) => b.length - a.length)[0];
+        }
+
+        const compSet = new Set(activeComp);
+        const compBonds = this.bonds.filter((b) => compSet.has(b.a) && compSet.has(b.b));
+        const molarMass = activeComp.reduce((sum, atom) => sum + atom.spec.mass, 0);
+
+        let singleCount = 0;
+        let doubleCount = 0;
+        let tripleCount = 0;
+        for (const b of compBonds) {
+          if (b.order === 1) singleCount++;
+          else if (b.order === 2) doubleCount++;
+          else if (b.order === 3) tripleCount++;
+        }
+        const parts = [];
+        if (singleCount) parts.push(`${singleCount} simples`);
+        if (doubleCount) parts.push(`${doubleCount} dupla${doubleCount > 1 ? 's' : ''}`);
+        if (tripleCount) parts.push(`${tripleCount} tripla${tripleCount > 1 ? 's' : ''}`);
+        const bondsSummary = parts.length ? parts.join(', ') : 'Átomo isolado';
+
+        const key = buildCompositionKey(activeComp);
+        const allSaturated = activeComp.every((a) => this.getFreeValence(a) === 0);
+        const catalogEntry = MOLECULE_CATALOG[key];
+
+        if (catalogEntry && (activeComp.length === 1 || compBonds.length > 0)) {
+          return {
+            empty: false,
+            recognizedKey: allSaturated ? key : null,
+            formulaHtml: catalogEntry.formulaHtml,
+            name: allSaturated ? catalogEntry.name : `${catalogEntry.name} (Em montagem)`,
+            geometry: catalogEntry.geometry,
+            angle: catalogEntry.angle,
+            mass: `${molarMass.toFixed(3).replace('.', ',')} g/mol`,
+            polarity: catalogEntry.polarity,
+            bondsSummary,
+            note: catalogEntry.note,
+            atomCount: this.atoms.length,
+            selectedSymbol: this.selectedAtom ? this.selectedAtom.symbol : 'Nenhum'
+          };
+        }
+
+        // Análise dinâmica para qualquer espécie livre ou intermediária
+        let geometry = 'Átomo Livre';
+        let angle = '—';
+        let polarity = 'Neutro';
+        let note = 'Aproxime de outro átomo com valência livre para formar uma ligação química.';
+
+        if (activeComp.length === 1) {
+          const only = activeComp[0];
+          if (only.spec.valence === 0) {
+            geometry = 'Gás Nobre (Camada Completa)';
+            polarity = 'Apolar';
+            note = `${only.spec.name} possui camada de valência completa (octeto/dupleto estável) e não forma ligações espontâneas.`;
+          } else {
+            note = `${only.spec.name} possui ${only.spec.valence} ponto(s) de valência livre(s) aguardando ligação.`;
+          }
+        } else {
+          const center = [...activeComp].sort((a, b) => this.getNeighbors(b).length - this.getNeighbors(a).length)[0];
+          const deg = this.getNeighbors(center).length;
+          const lp = this._estimateLonePairs(center, this.getUsedValence(center));
+          if (deg === 1 || (deg === 2 && lp === 0)) {
+            geometry = 'Linear';
+            angle = '180°';
+          } else if (deg === 2 && lp >= 1) {
+            geometry = 'Angular';
+            angle = '104,5°';
+          } else if (deg === 3 && lp === 0) {
+            geometry = 'Trigonal Plana';
+            angle = '120°';
+          } else if (deg === 3 && lp >= 1) {
+            geometry = 'Piramidal Trigonal';
+            angle = '107°';
+          } else if (deg >= 4) {
+            geometry = 'Tetraédrica';
+            angle = '109,5°';
+          }
+
+          // Estimativa simples de polaridade por diferença média de eletronegatividade e simetria
+          const ens = activeComp.map((a) => a.spec.en).filter((v) => v > 0);
+          const spread = ens.length ? Math.max(...ens) - Math.min(...ens) : 0;
+          polarity = spread > 0.45 && (lp > 0 || activeComp.length === 2) ? 'Polar' : 'Covalente';
+          note = allSaturated
+            ? 'Estrutura com valências satisfeitas e geometria relaxada automaticamente pelo modelo VSEPR.'
+            : 'Complexo molecular em formação: ainda existem valências disponíveis para novas ligações.';
+        }
+
+        const fallbackName = activeComp.length === 1
+          ? activeComp[0].spec.name
+          : `Estrutura Molecular (${activeComp.length} átomos)`;
+
+        return {
+          empty: false,
+          recognizedKey: null,
+          formulaHtml: buildHillFormulaHtml(activeComp),
+          name: fallbackName,
+          geometry,
+          angle,
+          mass: `${molarMass.toFixed(3).replace('.', ',')} g/mol`,
+          polarity,
+          bondsSummary,
+          note,
+          atomCount: this.atoms.length,
+          selectedSymbol: this.selectedAtom ? this.selectedAtom.symbol : 'Nenhum'
+        };
+      }
+
+      notifyAnalysis(allowChime = false) {
+        const analysis = this.analyzeActiveMolecule();
+        if (allowChime && analysis.recognizedKey && analysis.recognizedKey !== this.lastRecognizedKey) {
+          this.lastRecognizedKey = analysis.recognizedKey;
+          this.sound.playMoleculeComplete();
+        } else if (!analysis.recognizedKey) {
+          this.lastRecognizedKey = null;
+        }
+        if (this.onAnalysisChange) {
+          this.onAnalysisChange(analysis, this.selectedAtom, this.bonds.length);
+        }
+      }
+
+      update(dt, elapsed, camera) {
+        const lerpAlpha = 1 - Math.exp(-10.5 * dt);
+        const scaleAlpha = 1 - Math.exp(-14 * dt);
+
+        // Atualiza átomos (posição VSEPR, escala de nascimento, halo orientado para câmera, pontos de valência)
+        for (const atom of this.atoms) {
+          atom.group.position.lerp(atom.targetPos, lerpAlpha);
+          atom.spawnScale = THREE.MathUtils.lerp(atom.spawnScale, 1.0, scaleAlpha);
+          atom.group.scale.setScalar(atom.spawnScale);
+
+          atom.halo.quaternion.copy(camera.quaternion);
+          if (this.root.quaternion) {
+            const invRoot = this.root.quaternion.clone().invert();
+            atom.halo.quaternion.premultiply(invRoot);
+          }
+
+          if (atom.valenceGroup.visible) {
+            const free = this.getFreeValence(atom);
+            const orbitRadius = atom.spec.radius * 1.305;
+            atom.valenceRing.rotation.z = elapsed * 0.45 + atom.phaseOffset;
+
+            let visibleIdx = 0;
+            for (const dot of atom.valenceDots) {
+              if (!dot.visible) continue;
+              const angle = (visibleIdx / Math.max(1, free)) * Math.PI * 2 + elapsed * 0.85 + atom.phaseOffset;
+              const localVec = new THREE.Vector3(
+                Math.cos(angle) * orbitRadius,
+                Math.sin(angle) * orbitRadius,
+                0
+              ).applyEuler(atom.valenceRing.rotation);
+              dot.position.copy(localVec);
+              visibleIdx++;
+            }
+          }
+        }
+
+        // Atualiza geometria e orientação das ligações (simples, duplas e triplas)
+        const dir = new THREE.Vector3();
+        const mid = new THREE.Vector3();
+        const perp = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+
+        for (const bond of this.bonds) {
+          const pA = bond.a.group.position;
+          const pB = bond.b.group.position;
+          dir.subVectors(pB, pA);
+          const dist = dir.length();
+          if (dist < 1e-4) continue;
+
+          dir.normalize();
+          mid.addVectors(pA, pB).multiplyScalar(0.5);
+          quat.setFromUnitVectors(UP_AXIS, dir);
+
+          // Vetor perpendicular estável para deslocar ligações duplas/triplas
+          perp.crossVectors(dir, Z_AXIS);
+          if (perp.lengthSq() < 1e-3) perp.crossVectors(dir, UP_AXIS);
+          perp.normalize();
+          const perp2 = new THREE.Vector3().crossVectors(dir, perp).normalize();
+
+          const cylLength = Math.max(0.05, dist - (bond.a.spec.radius + bond.b.spec.radius) * 0.42);
+
+          if (bond.order === 1) {
+            const m = bond.meshes[0];
+            m.position.copy(mid);
+            m.quaternion.copy(quat);
+            m.scale.set(1, cylLength, 1);
+          } else if (bond.order === 2) {
+            const offset = 0.088;
+            bond.meshes.forEach((m, i) => {
+              const sign = i === 0 ? -1 : 1;
+              m.position.copy(mid).addScaledVector(perp, sign * offset);
+              m.quaternion.copy(quat);
+              m.scale.set(0.76, cylLength, 0.76);
+            });
+          } else {
+            const offset = 0.1;
+            const angles = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3];
+            bond.meshes.forEach((m, i) => {
+              const ang = angles[i];
+              m.position
+                .copy(mid)
+                .addScaledVector(perp, Math.cos(ang) * offset)
+                .addScaledVector(perp2, Math.sin(ang) * offset);
+              m.quaternion.copy(quat);
+              m.scale.set(0.64, cylLength, 0.64);
+            });
+          }
+        }
+
+        // Atualiza efeito magnético pulsante de pré-ligação
+        if (this.previewPair) {
+          const posA = this.previewPair.a.group.position;
+          const posB = this.previewPair.b.group.position;
+          const attr = this.previewLineGeo.attributes.position;
+          attr.setXYZ(0, posA.x, posA.y, posA.z);
+          attr.setXYZ(1, posB.x, posB.y, posB.z);
+          attr.needsUpdate = true;
+
+          const pulse = 0.55 + 0.45 * Math.sin(elapsed * 9.5);
+          this.previewLineMat.opacity = 0.45 + 0.5 * pulse;
+
+          const beamDir = new THREE.Vector3().subVectors(posB, posA).normalize();
+          const ringQuat = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, beamDir);
+
+          this.previewRingA.position.copy(posA).addScaledVector(beamDir, this.previewPair.a.spec.radius * 1.18);
+          this.previewRingA.quaternion.copy(ringQuat);
+          this.previewRingA.scale.setScalar(0.95 + 0.25 * pulse);
+
+          this.previewRingB.position.copy(posB).addScaledVector(beamDir, -this.previewPair.b.spec.radius * 1.18);
+          this.previewRingB.quaternion.copy(ringQuat);
+          this.previewRingB.scale.setScalar(0.95 + 0.25 * pulse);
+        }
+      }
+    }
+
+    /* ============================================================================
+       4. CONTROLADOR DE ENTRADA ESPACIAL (Mouse/Toque + MediaPipe Hands + WebXR)
+       ============================================================================ */
+    class SpatialInputController {
+      constructor({
+        canvas,
+        camera,
+        controls,
+        workspaceGroup,
+        engine,
+        sound,
+        videoEl,
+        handCanvas,
+        reticleEl,
+        onStatusChange
+      }) {
+        this.canvas = canvas;
+        this.camera = camera;
+        this.controls = controls;
+        this.workspace = workspaceGroup;
+        this.engine = engine;
+        this.sound = sound;
+        this.videoEl = videoEl;
+        this.handCanvas = handCanvas;
+        this.handCtx = handCanvas.getContext('2d');
+        this.reticleEl = reticleEl;
+        this.onStatusChange = onStatusChange;
+
+        this.raycaster = new THREE.Raycaster();
+        this.ndc = new THREE.Vector2();
+        this.dragPlane = new THREE.Plane();
+        this.planeHit = new THREE.Vector3();
+        this.prevWorldPoint = new THREE.Vector3();
+        this.cameraDir = new THREE.Vector3();
+
+        this.draggedAtom = null;
+        this.activePointerId = null;
+
+        // Estado MediaPipe Hands + EMA smoothing
+        this.handsEnabled = false;
+        this.arEnabled = false;
+        this.cameraStream = null;
+        this.handsInstance = null;
+        this.isProcessingFrame = false;
+        this.handActive = false;
+        this.smoothX = window.innerWidth * 0.5;
+        this.smoothY = window.innerHeight * 0.5;
+        this.prevSmoothX = this.smoothX;
+        this.prevSmoothY = this.smoothY;
+        this.isPinching = false;
+        this.handDraggedAtom = null;
+        this.handRotatingWorkspace = false;
+        this.lastUiPinchAt = 0;
+
+        // Referência preparada para controladores WebXR
+        this.xrControllers = [];
+
+        this._bindPointerEvents();
+      }
+
+      _updateNDC(clientX, clientY) {
+        const rect = this.canvas.getBoundingClientRect();
+        this.ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      }
+
+      _pickAtomAt(clientX, clientY) {
+        this._updateNDC(clientX, clientY);
+        this.raycaster.setFromCamera(this.ndc, this.camera);
+        const targets = this.engine.atoms.map((a) => a.sphere);
+        const hits = this.raycaster.intersectObjects(targets, false);
+        if (hits.length > 0) {
+          return hits[0].object.userData.atom || null;
+        }
+        return null;
+      }
+
+      _beginAtomDrag(atom, clientX, clientY) {
+        this.engine.selectAtom(atom);
+        this.engine.notifyAnalysis();
+
+        this.camera.getWorldDirection(this.cameraDir);
+        const worldPos = new THREE.Vector3();
+        atom.group.getWorldPosition(worldPos);
+        this.dragPlane.setFromNormalAndCoplanarPoint(this.cameraDir, worldPos);
+
+        this._updateNDC(clientX, clientY);
+        this.raycaster.setFromCamera(this.ndc, this.camera);
+        if (this.raycaster.ray.intersectPlane(this.dragPlane, this.prevWorldPoint)) {
+          return true;
+        }
+        return false;
+      }
+
+      _moveAtomDrag(atom, clientX, clientY) {
+        this._updateNDC(clientX, clientY);
+        this.raycaster.setFromCamera(this.ndc, this.camera);
+        if (!this.raycaster.ray.intersectPlane(this.dragPlane, this.planeHit)) return;
+
+        const worldDelta = new THREE.Vector3().subVectors(this.planeHit, this.prevWorldPoint);
+        this.prevWorldPoint.copy(this.planeHit);
+
+        // Converte deslocamento do espaço mundo para o espaço local de workspaceGroup (considerando escala WebXR)
+        const invScale = 1 / Math.max(1e-4, this.workspace.scale.x);
+        const invQuat = this.workspace.quaternion.clone().invert();
+        const localDelta = worldDelta.applyQuaternion(invQuat).multiplyScalar(invScale);
+
+        this.engine.translateComponent(atom, localDelta);
+
+        const candidate = this.engine.findMagneticCandidate(atom);
+        this.engine.setMagneticPreview(candidate);
+        if (candidate && candidate.shouldSnap) {
+          this.engine.createBond(candidate.a, candidate.b);
+          this.engine.setMagneticPreview(null);
+          if (atom === this.draggedAtom) this.draggedAtom = null;
+          if (atom === this.handDraggedAtom) this.handDraggedAtom = null;
+        }
+      }
+
+      _endAtomDrag(atom) {
+        if (!atom) return;
+        const candidate = this.engine.findMagneticCandidate(atom);
+        if (candidate) {
+          this.engine.createBond(candidate.a, candidate.b);
+        }
+        this.engine.setMagneticPreview(null);
+      }
+
+      _bindPointerEvents() {
+        this.canvas.addEventListener('pointerdown', (e) => {
+          this.sound.unlock();
+          if (this.activePointerId !== null) return;
+
+          const hitAtom = this._pickAtomAt(e.clientX, e.clientY);
+          if (hitAtom) {
+            this.activePointerId = e.pointerId;
+            this.draggedAtom = hitAtom;
+            this.controls.enabled = false;
+            this.canvas.parentElement.classList.add('dragging-atom');
+            try {
+              this.canvas.setPointerCapture(e.pointerId);
+            } catch (_) {}
+            this._beginAtomDrag(hitAtom, e.clientX, e.clientY);
+          } else {
+            this.engine.selectAtom(null);
+            this.engine.notifyAnalysis();
+          }
+        });
+
+        this.canvas.addEventListener('pointermove', (e) => {
+          if (this.draggedAtom && e.pointerId === this.activePointerId) {
+            this._moveAtomDrag(this.draggedAtom, e.clientX, e.clientY);
+            return;
+          }
+          const hover = this._pickAtomAt(e.clientX, e.clientY);
+          if (hover !== this.engine.hoveredAtom) {
+            this.engine.setHoveredAtom(hover);
+            this.canvas.parentElement.classList.toggle('hovering-atom', Boolean(hover));
+            if (hover) this.sound.playHover();
+          }
+        });
+
+        const releasePointer = (e) => {
+          if (e && this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+          if (this.draggedAtom) {
+            this._endAtomDrag(this.draggedAtom);
+            this.draggedAtom = null;
+          }
+          this.activePointerId = null;
+          this.controls.enabled = true;
+          this.canvas.parentElement.classList.remove('dragging-atom');
+        };
+
+        this.canvas.addEventListener('pointerup', releasePointer);
+        this.canvas.addEventListener('pointercancel', releasePointer);
+        window.addEventListener('blur', () => releasePointer(null));
+      }
+
+      /* Interface preparada para controladores / mãos WebXR */
+      bindXRControllers(renderer) {
+        for (let i = 0; i < 2; i++) {
+          const controller = renderer.xr.getController(i);
+          controller.addEventListener('selectstart', () => {
+            const origin = new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld);
+            const direction = new THREE.Vector3(0, 0, -1).applyMatrix4(
+              new THREE.Matrix4().extractRotation(controller.matrixWorld)
+            );
+            this.raycaster.set(origin, direction);
+            const hits = this.raycaster.intersectObjects(this.engine.atoms.map((a) => a.sphere), false);
+            if (hits.length > 0) {
+              controller.userData.grabbedAtom = hits[0].object.userData.atom;
+              controller.userData.prevOrigin = origin.clone();
+              this.engine.selectAtom(controller.userData.grabbedAtom);
+            }
+          });
+          controller.addEventListener('selectend', () => {
+            if (controller.userData.grabbedAtom) {
+              this._endAtomDrag(controller.userData.grabbedAtom);
+              controller.userData.grabbedAtom = null;
+            }
+          });
+          this.xrControllers.push(controller);
+        }
+        return this.xrControllers;
+      }
+
+      updateFromXR() {
+        for (const controller of this.xrControllers) {
+          const atom = controller.userData.grabbedAtom;
+          if (!atom) continue;
+          const origin = new THREE.Vector3().setFromMatrixPosition(controller.matrixWorld);
+          const worldDelta = origin.clone().sub(controller.userData.prevOrigin);
+          controller.userData.prevOrigin.copy(origin);
+          const invQuat = this.workspace.quaternion.clone().invert();
+          this.engine.translateComponent(atom, worldDelta.applyQuaternion(invQuat));
+        }
+      }
+
+      /* Gerenciamento de Webcam Compartilhada (AR Passthrough + MediaPipe Hands) */
+      async ensureCameraStream() {
+        if (this.cameraStream) return true;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          this.onStatusChange(
+            'Webcam indisponível (use HTTPS/localhost) • Mouse/Toque ativo',
+            'warn'
+          );
+          return false;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: 'user',
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          });
+          this.cameraStream = stream;
+          this.videoEl.srcObject = stream;
+          await this.videoEl.play();
+          return true;
+        } catch (err) {
+          const msg = err && err.name === 'NotAllowedError'
+            ? 'Câmera recusada • Mouse/Toque ativo'
+            : 'Sem webcam detectada • Mouse/Toque ativo';
+          this.onStatusChange(msg, 'warn');
+          return false;
+        }
+      }
+
+      releaseCameraIfUnused() {
+        if (!this.handsEnabled && !this.arEnabled && this.cameraStream) {
+          for (const track of this.cameraStream.getTracks()) track.stop();
+          this.cameraStream = null;
+          this.videoEl.srcObject = null;
+        }
+      }
+
+      async setAREnabled(enabled) {
+        if (enabled) {
+          const ok = await this.ensureCameraStream();
+          if (!ok) return false;
+          this.arEnabled = true;
+          this._refreshStatus();
+          return true;
+        }
+        this.arEnabled = false;
+        this.releaseCameraIfUnused();
+        this._refreshStatus();
+        return false;
+      }
+
+      async setHandsEnabled(enabled) {
+        if (!enabled) {
+          this.handsEnabled = false;
+          this.handActive = false;
+          this.isPinching = false;
+          this.handDraggedAtom = null;
+          this.handRotatingWorkspace = false;
+          this.reticleEl.classList.remove('active', 'pinching');
+          this._clearHandOverlay();
+          this.releaseCameraIfUnused();
+          this._refreshStatus();
+          return false;
+        }
+
+        if (typeof window.Hands !== 'function') {
+          this.onStatusChange('MediaPipe indisponível offline • Mouse/Toque ativo', 'warn');
+          return false;
+        }
+
+        const camOk = await this.ensureCameraStream();
+        if (!camOk) return false;
+
+        if (!this.handsInstance) {
+          this.handsInstance = new window.Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+          });
+          this.handsInstance.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.55
+          });
+          this.handsInstance.onResults((results) => this._onHandResults(results));
+        }
+
+        this.handsEnabled = true;
+        this._refreshStatus();
+        return true;
+      }
+
+      _refreshStatus() {
+        if (this.arEnabled && this.handsEnabled) {
+          this.onStatusChange('Câmera AR • Mãos + Mouse/Toque', 'ok');
+        } else if (this.arEnabled) {
+          this.onStatusChange('Câmera AR • Mouse/Toque', 'ok');
+        } else if (this.handsEnabled) {
+          this.onStatusChange('Modo 3D • Rastreamento de Mãos', 'ok');
+        } else {
+          this.onStatusChange('Modo 3D • Mouse/Toque', 'ok');
+        }
+      }
+
+      processVideoFrame() {
+        if (!this.handsEnabled || !this.handsInstance || this.isProcessingFrame) return;
+        if (this.videoEl.readyState < 2) return;
+
+        this.isProcessingFrame = true;
+        this.handsInstance
+          .send({ image: this.videoEl })
+          .catch(() => {})
+          .finally(() => {
+            this.isProcessingFrame = false;
+          });
+      }
+
+      _clearHandOverlay() {
+        if (this.handCanvas.width !== window.innerWidth || this.handCanvas.height !== window.innerHeight) {
+          this.handCanvas.width = window.innerWidth;
+          this.handCanvas.height = window.innerHeight;
+        }
+        this.handCtx.clearRect(0, 0, this.handCanvas.width, this.handCanvas.height);
+      }
+
+      _drawHandOverlay(landmarks, pinching) {
+        this._clearHandOverlay();
+        const w = this.handCanvas.width;
+        const h = this.handCanvas.height;
+        const ctx = this.handCtx;
+
+        const connections = [
+          [0, 1], [1, 2], [2, 3], [3, 4],
+          [0, 5], [5, 6], [6, 7], [7, 8],
+          [5, 9], [9, 10], [10, 11], [11, 12],
+          [9, 13], [13, 14], [14, 15], [15, 16],
+          [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
+        ];
+
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = pinching ? 'rgba(255, 196, 107, 0.52)' : 'rgba(255, 224, 185, 0.22)';
+        ctx.beginPath();
+        for (const [i, j] of connections) {
+          const ax = (1 - landmarks[i].x) * w;
+          const ay = landmarks[i].y * h;
+          const bx = (1 - landmarks[j].x) * w;
+          const by = landmarks[j].y * h;
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+
+        // Pontas polegar (4) e indicador (8)
+        for (const idx of [4, 8]) {
+          const px = (1 - landmarks[idx].x) * w;
+          const py = landmarks[idx].y * h;
+          ctx.beginPath();
+          ctx.arc(px, py, pinching ? 5.5 : 4, 0, Math.PI * 2);
+          ctx.fillStyle = pinching ? '#ffc46b' : 'rgba(255, 236, 210, 0.72)';
+          ctx.fill();
+        }
+      }
+
+      _onHandResults(results) {
+        if (!this.handsEnabled) return;
+
+        const landmarks = results.multiHandLandmarks && results.multiHandLandmarks[0];
+        if (!landmarks) {
+          this.handActive = false;
+          this._clearHandOverlay();
+          this.reticleEl.classList.remove('active', 'pinching');
+          if (this.handDraggedAtom) {
+            this._endAtomDrag(this.handDraggedAtom);
+            this.handDraggedAtom = null;
+          }
+          this.handRotatingWorkspace = false;
+          return;
+        }
+
+        this.handActive = true;
+        const thumbTip = landmarks[4];
+        const indexTip = landmarks[8];
+        const wrist = landmarks[0];
+        const middleMcp = landmarks[9];
+
+        // Ponto médio espelhado entre polegar e indicador
+        const rawX = (1 - (thumbTip.x + indexTip.x) * 0.5) * window.innerWidth;
+        const rawY = ((thumbTip.y + indexTip.y) * 0.5) * window.innerHeight;
+
+        // Suavização EMA para eliminar tremores
+        const alpha = 0.28;
+        this.prevSmoothX = this.smoothX;
+        this.prevSmoothY = this.smoothY;
+        this.smoothX = this.smoothX + (rawX - this.smoothX) * alpha;
+        this.smoothY = this.smoothY + (rawY - this.smoothY) * alpha;
+
+        // Distância normalizada pela escala aparente da mão (punho -> base do dedo médio)
+        const handScale = Math.max(0.05, Math.hypot(middleMcp.x - wrist.x, middleMcp.y - wrist.y));
+        const pinchRatio = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y) / handScale;
+
+        const wasPinching = this.isPinching;
+        if (!this.isPinching && pinchRatio < 0.34) {
+          this.isPinching = true;
+        } else if (this.isPinching && pinchRatio > 0.46) {
+          this.isPinching = false;
+        }
+
+        this._drawHandOverlay(landmarks, this.isPinching);
+        this.reticleEl.style.left = `${this.smoothX}px`;
+        this.reticleEl.style.top = `${this.smoothY}px`;
+        this.reticleEl.classList.add('active');
+        this.reticleEl.classList.toggle('pinching', this.isPinching);
+
+        // Início do gesto de pinça
+        if (this.isPinching && !wasPinching) {
+          this.sound.unlock();
+          const elUnder = document.elementFromPoint(this.smoothX, this.smoothY);
+          const interactiveEl = elUnder && elUnder.closest('button, .element-tile, .preset-btn');
+          if (interactiveEl) {
+            const now = performance.now();
+            if (now - this.lastUiPinchAt > 360) {
+              this.lastUiPinchAt = now;
+              interactiveEl.click();
+            }
+            return;
+          }
+
+          const hitAtom = this._pickAtomAt(this.smoothX, this.smoothY);
+          if (hitAtom) {
+            this.handDraggedAtom = hitAtom;
+            this.handRotatingWorkspace = false;
+            this._beginAtomDrag(hitAtom, this.smoothX, this.smoothY);
+          } else {
+            this.handRotatingWorkspace = true;
+          }
+        } else if (this.isPinching && wasPinching) {
+          if (this.handDraggedAtom) {
+            this._moveAtomDrag(this.handDraggedAtom, this.smoothX, this.smoothY);
+          } else if (this.handRotatingWorkspace) {
+            const dx = this.smoothX - this.prevSmoothX;
+            const dy = this.smoothY - this.prevSmoothY;
+            this.workspace.rotation.y += dx * 0.0065;
+            this.workspace.rotation.x = THREE.MathUtils.clamp(
+              this.workspace.rotation.x + dy * 0.005,
+              -0.85,
+              0.85
+            );
+          }
+        } else if (!this.isPinching && wasPinching) {
+          if (this.handDraggedAtom) {
+            this._endAtomDrag(this.handDraggedAtom);
+            this.handDraggedAtom = null;
+          }
+          this.handRotatingWorkspace = false;
+        } else if (!this.isPinching) {
+          const hover = this._pickAtomAt(this.smoothX, this.smoothY);
+          if (hover !== this.engine.hoveredAtom) {
+            this.engine.setHoveredAtom(hover);
+            if (hover) this.sound.playHover();
+          }
+        }
+      }
+    }
+
+    /* ============================================================================
+       5. CENA THREE.JS, ILUMINAÇÃO ÂMBAR E AMBIENTE 3D <-> AR
+       ============================================================================ */
+    class SpatialLabScene {
+      constructor(container) {
+        this.container = container;
+        this.scene = new THREE.Scene();
+
+        this.camera = new THREE.PerspectiveCamera(
+          46,
+          window.innerWidth / window.innerHeight,
+          0.1,
+          100
+        );
+        this.camera.position.set(0, 1.35, 6.1);
+
+        this.renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          alpha: true,
+          powerPreference: 'high-performance'
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.15;
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.xr.enabled = true;
+        this.container.appendChild(this.renderer.domElement);
+
+        // Ambiente PBR para reflexos vítreos/cerâmicos
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const roomEnv = new RoomEnvironment();
+        this.envRT = pmrem.fromScene(roomEnv, 0.04);
+        this.scene.environment = this.envRT.texture;
+        this.scene.environmentIntensity = 0.55;
+        roomEnv.dispose();
+        pmrem.dispose();
+
+        // Controles Orbitais (desktop/touch fallback)
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.065;
+        this.controls.minDistance = 2.6;
+        this.controls.maxDistance = 12.5;
+        this.controls.maxPolarAngle = Math.PI * 0.78;
+        this.controls.target.set(0, 0.15, 0);
+
+        // Grupo ergonômico para manipulação espacial e WebXR
+        this.workspaceGroup = new THREE.Group();
+        this.workspaceGroup.position.set(0, 0.2, 0);
+        this.scene.add(this.workspaceGroup);
+
+        this.renderer.xr.addEventListener('sessionstart', () => {
+          this.workspaceGroup.position.set(0, 1.25, -1.65);
+          this.workspaceGroup.scale.setScalar(0.35);
+        });
+        this.renderer.xr.addEventListener('sessionend', () => {
+          this.workspaceGroup.position.set(0, 0.2, 0);
+          this.workspaceGroup.scale.setScalar(1.0);
+        });
+
+        this._setupAmberLighting();
+        this._setupSpatialEnvironment();
+        this._bindResize();
+      }
+
+      _setupAmberLighting() {
+        // Key Light Âmbar Quente
+        const keyLight = new THREE.DirectionalLight(0xff9d3b, 2.85);
+        keyLight.position.set(4.5, 6.2, 5.0);
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.set(1024, 1024);
+        keyLight.shadow.camera.near = 1;
+        keyLight.shadow.camera.far = 18;
+        keyLight.shadow.camera.left = -4;
+        keyLight.shadow.camera.right = 4;
+        keyLight.shadow.camera.top = 4;
+        keyLight.shadow.camera.bottom = -4;
+        keyLight.shadow.bias = -0.0005;
+        this.scene.add(keyLight);
+
+        // Rim Light Dourada/Alaranjada para recorte dramático das esferas
+        const rimLight = new THREE.DirectionalLight(0xffbe5c, 2.25);
+        rimLight.position.set(-5.0, 3.2, -4.4);
+        this.scene.add(rimLight);
+
+        // Fill Light Fria Suave para contraste espacial
+        const hemiFill = new THREE.HemisphereLight(0x88b4ff, 0x261810, 0.74);
+        this.scene.add(hemiFill);
+
+        const coolAccent = new THREE.DirectionalLight(0x7ca6d8, 0.55);
+        coolAccent.position.set(-4.0, -2.2, 4.2);
+        this.scene.add(coolAccent);
+      }
+
+      _setupSpatialEnvironment() {
+        // Piso com grade radial espacial e decaimento suave
+        const floorGeo = new THREE.PlaneGeometry(14, 14);
+        const floorMat = new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          uniforms: {
+            uColor: { value: new THREE.Color(0xff9d3b) }
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uColor;
+            varying vec2 vUv;
+            void main() {
+              vec2 centered = (vUv - 0.5) * 2.0;
+              float dist = length(centered);
+              float radialFade = smoothstep(1.0, 0.12, dist);
+
+              vec2 gridUv = vUv * 24.0;
+              vec2 grid = abs(fract(gridUv - 0.5) - 0.5) / fwidth(gridUv);
+              float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+
+              float ring1 = smoothstep(0.018, 0.0, abs(dist - 0.34));
+              float ring2 = smoothstep(0.018, 0.0, abs(dist - 0.66));
+
+              float alpha = (line * 0.24 + (ring1 + ring2) * 0.32) * radialFade;
+              gl_FragColor = vec4(uColor, alpha);
+            }
+          `
+        });
+
+        this.spatialGrid = new THREE.Mesh(floorGeo, floorMat);
+        this.spatialGrid.rotation.x = -Math.PI / 2;
+        this.spatialGrid.position.y = -1.65;
+        this.scene.add(this.spatialGrid);
+
+        // Plano receptor de sombra suave
+        const shadowPlane = new THREE.Mesh(
+          new THREE.CircleGeometry(4.8, 48),
+          new THREE.ShadowMaterial({ opacity: 0.26 })
+        );
+        shadowPlane.rotation.x = -Math.PI / 2;
+        shadowPlane.position.y = -1.64;
+        shadowPlane.receiveShadow = true;
+        this.scene.add(shadowPlane);
+        this.shadowPlane = shadowPlane;
+
+        // Partículas sutis em suspensão
+        const count = 90;
+        const positions = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          positions[i * 3] = (Math.random() - 0.5) * 9.5;
+          positions[i * 3 + 1] = (Math.random() - 0.35) * 5.2;
+          positions[i * 3 + 2] = (Math.random() - 0.5) * 7.5;
+        }
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+        const pCanvas = document.createElement('canvas');
+        pCanvas.width = 32;
+        pCanvas.height = 32;
+        const pCtx = pCanvas.getContext('2d');
+        const grad = pCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
+        grad.addColorStop(0, 'rgba(255, 206, 140, 0.95)');
+        grad.addColorStop(0.5, 'rgba(255, 157, 59, 0.35)');
+        grad.addColorStop(1, 'rgba(255, 157, 59, 0)');
+        pCtx.fillStyle = grad;
+        pCtx.fillRect(0, 0, 32, 32);
+
+        const pTex = new THREE.CanvasTexture(pCanvas);
+        const pMat = new THREE.PointsMaterial({
+          map: pTex,
+          size: 0.085,
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        });
+
+        this.particles = new THREE.Points(pGeo, pMat);
+        this.scene.add(this.particles);
+      }
+
+      setARVisuals(isAR) {
+        this.spatialGrid.visible = !isAR;
+        this.particles.visible = !isAR;
+        this.shadowPlane.material.opacity = isAR ? 0.14 : 0.26;
+      }
+
+      _bindResize() {
+        window.addEventListener('resize', () => {
+          this.camera.aspect = window.innerWidth / window.innerHeight;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+    }
+
+    /* ============================================================================
+       6. INTERFACE visionOS, INSPECTOR E ORQUESTRAÇÃO PRINCIPAL
+       ============================================================================ */
+    const sound = new SoundEngine();
+    const labScene = new SpatialLabScene(document.getElementById('canvas-container'));
+
+    const statusPill = document.getElementById('status-pill');
+    const statusText = document.getElementById('status-text');
+    const btnToggleAR = document.getElementById('btn-toggle-ar');
+    const labelAR = document.getElementById('label-ar');
+    const btnToggleHands = document.getElementById('btn-toggle-hands');
+    const labelHands = document.getElementById('label-hands');
+    const btnToggleSound = document.getElementById('btn-toggle-sound');
+    const iconSound = document.getElementById('icon-sound');
+    const labelSound = document.getElementById('label-sound');
+    const periodicPanel = document.getElementById('periodic-panel');
+    const btnTogglePeriodic = document.getElementById('btn-toggle-periodic');
+    const periodicGrid = document.getElementById('periodic-grid');
+
+    const molFormulaEl = document.getElementById('mol-formula');
+    const molNameEl = document.getElementById('mol-name');
+    const molGeometryEl = document.getElementById('mol-geometry');
+    const molAngleEl = document.getElementById('mol-angle');
+    const molMassEl = document.getElementById('mol-mass');
+    const molPolarityEl = document.getElementById('mol-polarity');
+    const molBondsSummaryEl = document.getElementById('mol-bonds-summary');
+    const molNoteEl = document.getElementById('mol-note');
+    const statsAtomsEl = document.getElementById('stats-atoms');
+    const statsSelectedEl = document.getElementById('stats-selected');
+
+    const btnDeleteAtom = document.getElementById('btn-delete-atom');
+    const btnUnbond = document.getElementById('btn-unbond');
+    const btnClearLab = document.getElementById('btn-clear-lab');
+
+    function setStatus(message, level = 'ok') {
+      statusText.textContent = message;
+      statusPill.classList.remove('ok', 'warn');
+      statusPill.classList.add(level);
+    }
+
+    function updateInspectorUI(analysis, selectedAtom, bondCount) {
+      molFormulaEl.innerHTML = analysis.formulaHtml;
+      molNameEl.textContent = analysis.name;
+      molGeometryEl.textContent = analysis.geometry;
+      molAngleEl.textContent = analysis.angle;
+      molMassEl.textContent = analysis.mass;
+      molPolarityEl.textContent = analysis.polarity;
+      molBondsSummaryEl.textContent = analysis.bondsSummary;
+      molNoteEl.textContent = analysis.note;
+
+      statsAtomsEl.textContent = `${analysis.atomCount} átomo${analysis.atomCount === 1 ? '' : 's'} na bancada`;
+      statsSelectedEl.textContent = `Selecionado: ${analysis.selectedSymbol}`;
+
+      btnDeleteAtom.disabled = !selectedAtom;
+      btnUnbond.disabled = bondCount === 0;
+      btnClearLab.disabled = analysis.atomCount === 0;
+    }
+
+    const engine = new MolecularEngine(
+      labScene.workspaceGroup,
+      sound,
+      updateInspectorUI
+    );
+
+    const inputController = new SpatialInputController({
+      canvas: labScene.renderer.domElement,
+      camera: labScene.camera,
+      controls: labScene.controls,
+      workspaceGroup: labScene.workspaceGroup,
+      engine,
+      sound,
+      videoEl: document.getElementById('ar-video'),
+      handCanvas: document.getElementById('hand-overlay'),
+      reticleEl: document.getElementById('spatial-reticle'),
+      onStatusChange: setStatus
+    });
+
+    const xrControllers = inputController.bindXRControllers(labScene.renderer);
+    for (const ctrl of xrControllers) labScene.scene.add(ctrl);
+
+    // Renderiza Tabela Periódica Espacial Interativa
+    function renderPeriodicTable() {
+      periodicGrid.innerHTML = '';
+      for (const el of Object.values(ELEMENTS)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `element-tile${el.valence === 0 ? ' noble' : ''}`;
+        btn.style.gridColumn = String(el.gridCol);
+        btn.style.gridRow = String(el.gridRow);
+        btn.title = `${el.name} (${el.symbol}) • Z=${el.z} • Valência ${el.valence}`;
+
+        btn.innerHTML = `
+          <div class="el-top">
+            <span>${el.z}</span>
+            <span class="el-valence">${el.valence === 0 ? 'v0' : 'v' + el.valence}</span>
+          </div>
+          <div class="el-symbol">
+            <span class="el-dot" style="background:${el.cpk}; color:${el.cpk};"></span>
+            <span>${el.symbol}</span>
+          </div>
+          <span class="el-name">${el.name}</span>
+        `;
+
+        btn.addEventListener('mouseenter', () => sound.playHover());
+        btn.addEventListener('click', () => {
+          sound.unlock();
+          sound.playUiClick();
+          const offset = new THREE.Vector3(
+            (Math.random() - 0.5) * 1.15,
+            0.25 + (Math.random() - 0.5) * 0.65,
+            (Math.random() - 0.5) * 0.75
+          );
+          engine.spawnAtom(el.symbol, offset);
+        });
+
+        periodicGrid.appendChild(btn);
+      }
+    }
+
+    renderPeriodicTable();
+
+    // Eventos da HUD
+    btnTogglePeriodic.addEventListener('click', () => {
+      sound.unlock();
+      sound.playUiClick();
+      const collapsed = periodicPanel.classList.toggle('collapsed');
+      btnTogglePeriodic.textContent = collapsed ? '▸' : '▾';
+    });
+
+    btnToggleAR.addEventListener('click', async () => {
+      sound.unlock();
+      sound.playUiClick();
+      const next = !inputController.arEnabled;
+      const active = await inputController.setAREnabled(next);
+      document.body.classList.toggle('ar-mode', active);
+      labScene.setARVisuals(active);
+      btnToggleAR.classList.toggle('active', active);
+      labelAR.textContent = active ? 'Ambiente 3D' : 'Câmera AR';
+    });
+
+    btnToggleHands.addEventListener('click', async () => {
+      sound.unlock();
+      sound.playUiClick();
+      const next = !inputController.handsEnabled;
+      const active = await inputController.setHandsEnabled(next);
+      btnToggleHands.classList.toggle('active', active);
+      labelHands.textContent = active ? 'Mãos Ativas' : 'Mãos (Webcam)';
+    });
+
+    function toggleSound() {
+      sound.unlock();
+      const nextMuted = !sound.muted;
+      sound.setMuted(nextMuted);
+      btnToggleSound.classList.toggle('active', !nextMuted);
+      iconSound.textContent = nextMuted ? '🔇' : '🔊';
+      labelSound.textContent = nextMuted ? 'Mudo' : 'Som';
+      if (!nextMuted) sound.playUiClick();
+    }
+
+    btnToggleSound.addEventListener('click', toggleSound);
+
+    btnDeleteAtom.addEventListener('click', () => {
+      sound.unlock();
+      if (engine.selectedAtom) engine.deleteAtom(engine.selectedAtom);
+    });
+
+    btnUnbond.addEventListener('click', () => {
+      sound.unlock();
+      engine.unbondAll();
+    });
+
+    btnClearLab.addEventListener('click', () => {
+      sound.unlock();
+      engine.clearAll();
+    });
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('mouseenter', () => sound.playHover());
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        sound.playUiClick();
+        engine.buildPreset(btn.dataset.preset);
+      });
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (engine.selectedAtom) {
+          e.preventDefault();
+          engine.deleteAtom(engine.selectedAtom);
+        }
+      } else if (e.key === 'Escape') {
+        engine.selectAtom(null);
+        engine.notifyAnalysis();
+      } else if (e.key.toLowerCase() === 'm') {
+        toggleSound();
+      }
+    });
+
+    // Inicia demonstração imediata com H₂O na bancada
+    engine.buildPreset('H2O');
+
+    // Loop de renderização preparado para WebXR
+    const clock = new THREE.Clock();
+    labScene.renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      labScene.controls.update();
+      labScene.particles.rotation.y = elapsed * 0.025;
+      labScene.particles.position.y = Math.sin(elapsed * 0.4) * 0.08;
+
+      inputController.processVideoFrame();
+      inputController.updateFromXR();
+      engine.update(dt, elapsed, labScene.camera);
+
+      labScene.renderer.render(labScene.scene, labScene.camera);
+    });
+  </script>
+</body>
+</html>
